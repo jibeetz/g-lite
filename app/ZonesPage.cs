@@ -100,12 +100,12 @@ class ZonesPage : DevicePage
     readonly string noun;
     MouseLight[] current, sent;
     volatile List<Dictionary<int, int>> zones;
-    bool loading, screening, capturing, framing, snapping;
+    bool loading, screening, framing, snapping;
     int sequence, picked, selectedZone;
     List<int> segZones = new List<int>();
-    int[] shown;
+    // The Screen effect's colours shown (sampler.Shown) and last sent.
+    readonly ScreenSampler sampler = new ScreenSampler();
     volatile int[] framed;
-    DateTime nextRefresh;
     ScreenSettings setup;
     readonly Timer debounce = new Timer { Interval = 120 }, screenTimer = new Timer { Interval = 100 },
         snapTimer = new Timer { Interval = 1000 }, frameTimer = new Timer { Interval = 50 };
@@ -169,7 +169,11 @@ class ZonesPage : DevicePage
     readonly ColorRow colors;
     readonly Slider speed, bright, boost, rate;
     readonly ScreenPreview preview;
-    readonly Toggle smoothToggle, lockToggle;
+    readonly Toggle smoothToggle, lockToggle, startupToggle, demoToggle;
+    // The power-on settings the device has, as read (StartupEffect); null before. Kept on the device, in the Saving section.
+    Dictionary<int, bool> powerOn;
+    readonly RoundedBox saving;
+    readonly int startupRow, demoRow;
     // Lighting's rows in design units, those a device may not have (no zones to pick, no colour, no Wave, the Screen effect's) left
     // out through rows; then Saving's note.
     readonly RowLayout rows;
@@ -204,7 +208,7 @@ class ZonesPage : DevicePage
             picture = Ui.Add(this, new KeyPicture(ansi) { Live = true }, 20, BodyTop, Rows.Width, PictureHeight);
         }
         if (!keyboard) speakers = Ui.Add(this, new SpeakerPicture(), 20, BodyTop, Rows.Width, PictureHeight);
-        var sheet = (picture != null || speakers != null ? UseBody(BodyTop + PictureHeight + 12) : UseBody()).Sheet;
+        var sheet = (picture != null || speakers != null ? UseBody(BodyTop + PictureHeight + PictureGap) : UseBody()).Sheet;
         rows = new RowLayout(sheet);
 
         // Before the device is read every row it may have shows; once read, the zone row goes with one zone, the colour row on a
@@ -218,7 +222,7 @@ class ZonesPage : DevicePage
         zonePicker.Index = 0;
         zonePicker.Picked += index => { picked = index; RefreshControls(); };
         int effectRow = rows.Row(lighting);
-        effectText = Rows.Row(lighting, effectRow, "Effect", "What the lighting does");
+        effectText = Rows.Row(lighting, effectRow, "Effect", "");
         effects = Rows.Dropdown(lighting, effectRow, "Effect");
         perKey = keyboard && picture != null && !zonesModel && found.Has(0x8080);
         effectIds.AddRange(ZoneLighting.Effects.Select(effect => effect.Id));
@@ -248,14 +252,14 @@ class ZonesPage : DevicePage
         screenRow = rows.Row(lighting, ZonesHeight);
         Rows.Row(lighting, screenRow, "Zones", "");
         // The monitor takes the row's width up to Reset, down to its bottom; the speakers' four areas are fixed, one per zone.
-        preview = Ui.Add(lighting, new ScreenPreview(), 130, screenRow + 14, Rows.Width - Rows.Inset - 66 - 12 - 130, 148);
+        preview = Ui.Add(lighting, new ScreenPreview { Tag = Ui.Across }, 130, screenRow + 14, Rows.Width - Rows.Inset - 66 - 12 - 130, 148);
         preview.Picked += index => { selectedZone = index; preview.Selected = index; preview.Invalidate(); };
         preview.Done += ScreenChanged;
         var resetAreas = Ui.Add(lighting, new FlatButton { Text = "Reset", AccessibleName = "Reset the screen areas" },
             Rows.Width - Rows.Inset - 66, screenRow + 132, 66, 30);
         resetAreas.Click += (s, e) => { setup.Zones = ZoneLighting.ScreenZones(); selectedZone = 0; ScreenChanged(); };
         monitorRow = rows.Row(lighting);
-        Rows.Row(lighting, monitorRow, "Monitor", "The screen the lights follow");
+        Rows.Row(lighting, monitorRow, "Monitor", "");
         monitorDropdown = Rows.Dropdown(lighting, monitorRow, "Monitor");
         monitorDropdown.Picked += index =>
         {
@@ -266,11 +270,11 @@ class ZonesPage : DevicePage
             Snap();
         };
         boostRow = rows.Row(lighting);
-        Rows.Row(lighting, boostRow, "Color boost", "Stronger screen colors on the lights");
+        Rows.Row(lighting, boostRow, "Color boost", "");
         boost = Rows.Slider(lighting, boostRow, "Color boost", out boostValue);
         boost.Changed += (s, e) => { setup.Boost = boost.Value; boostValue.Text = setup.Boost + "%"; ScreenChanged(); };
         rateRow = rows.Row(lighting);
-        Rows.Row(lighting, rateRow, "Update rate", "How often the lights follow the screen");
+        Rows.Row(lighting, rateRow, "Update rate", "");
         rate = Rows.Slider(lighting, rateRow, "Update rate", out rateValue);
         rate.Max = 9;
         rate.Step = 1;
@@ -282,16 +286,16 @@ class ZonesPage : DevicePage
             ScreenChanged();
         };
         smoothRow = rows.Row(lighting);
-        Rows.Row(lighting, smoothRow, "Smooth changes", "Colors fade instead of jumping");
+        Rows.Row(lighting, smoothRow, "Smooth changes", "");
         smoothToggle = Rows.Toggle(lighting, smoothRow, "Smooth changes");
         smoothToggle.Changed += () => { setup.Smooth = smoothToggle.Checked; ScreenChanged(); };
 
         colorRow = rows.Row(lighting);
-        colorText = Rows.Row(lighting, colorRow, "Color", "The effect's color");
+        colorText = Rows.Row(lighting, colorRow, "Color", "");
         colors = new ColorRow(lighting, Rows.Width - Rows.Inset - ColorRow.Widest, colorRow + (Ui.RowHeight - ColorRow.Size) / 2, true);
         colors.Picked += color => Edit(edited => edited.Color = color, true);
         directionRow = rows.Row(lighting);
-        directionText = Rows.Row(lighting, directionRow, "Direction", "Which way the effect moves");
+        directionText = Rows.Row(lighting, directionRow, "Direction", "");
         directions = Rows.Picker(lighting, directionRow, "Direction", ZoneLighting.DirText, PickerWidth);
         directions.Picked += index =>
         {
@@ -313,7 +317,7 @@ class ZonesPage : DevicePage
         };
         bright.MouseUp += (s, e) => RefreshControls();
         int speedRow = rows.Row(lighting);
-        speedText = Rows.Row(lighting, speedRow, "Speed", "How fast the effect moves");
+        speedText = Rows.Row(lighting, speedRow, "Speed", "");
         speed = Rows.Slider(lighting, speedRow, "Speed", out speedValue);
         speed.Changed += (s, e) =>
         {
@@ -327,11 +331,20 @@ class ZonesPage : DevicePage
         lockToggle = Rows.Toggle(lighting, pauseRow, "Pause when screen off or locked");
         lockToggle.Changed += () => { setup.PauseWhenLocked = lockToggle.Checked; ScreenChanged(); };
 
-        var saving = rows.Section("Saving", out heading);
+        saving = rows.Section("Saving", out heading);
         string noteText = "G-Lite can't save to " + (keyboard ? "this keyboard" : "these speakers")
             + " yet. It keeps your lighting and sets it again when G-Lite starts and when you open this screen.";
         int noteRow = rows.Row(saving, Rows.NoteHeight(noteText) + 2 * NotePadding);
         Rows.Note(saving, noteRow + NotePadding, noteText);
+        startupRow = rows.Row(saving);
+        Rows.Row(saving, startupRow, "Startup effect", "Plays at power-on; kept on the " + (keyboard ? "keyboard" : "speakers"));
+        startupToggle = Rows.Toggle(saving, startupRow, "Startup effect");
+        startupToggle.Changed += () => SetPowerOn(StartupEffect.Effect, startupToggle.Checked);
+        demoRow = rows.Row(saving);
+        Rows.Row(saving, demoRow, "Demo at startup",
+            "Plays from power-on until an effect is set; kept on the " + (keyboard ? "keyboard" : "speakers"));
+        demoToggle = Rows.Toggle(saving, demoRow, "Demo at startup");
+        demoToggle.Changed += () => SetPowerOn(StartupEffect.Demo, demoToggle.Checked);
 
         gameMode = keyboard && picture != null && !zonesModel && found.Has(0x4522);
         if (gameMode)
@@ -749,7 +762,7 @@ class ZonesPage : DevicePage
         picked = 0;
         Settings.Set(Active, "1");
         Settings.Set(Saved, setup.ToText());
-        shown = null;
+        sampler.Shown = null;
         framed = null;
         LogUserAction("Screen effect on");
         screenTimer.Interval = setup.Interval;
@@ -766,7 +779,7 @@ class ZonesPage : DevicePage
         screenTimer.Stop();
         snapTimer.Stop();
         Settings.Remove(Active);
-        shown = null;
+        sampler.Shown = null;
         framed = null;
         sent = new MouseLight[Count];
         LogUserAction("Screen effect off");
@@ -784,37 +797,16 @@ class ZonesPage : DevicePage
 
     void Tick()
     {
-        if (IsDisposed || !screening || zones == null || capturing || framing) return;
+        if (IsDisposed || !screening || zones == null || sampler.Capturing || framing) return;
         if (setup.PauseWhenLocked && (Presence.Locked || Presence.DisplayOff)) return;
-        capturing = true;
-        var monitor = ScreenCapture.Find(setup.Monitor).Bounds;
-        var areas = setup.Zones.ToList();
-        var context = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
-        ThreadPool.QueueUserWorkItem(state =>
-        {
-            int[] sampled = null;
-            try { sampled = ScreenCapture.Sample(monitor, areas); } catch (Exception) { }
-            try { context.Post(posted => { capturing = false; if (sampled != null && !IsDisposed && screening) Sampled(sampled); }, null); }
-            catch (Exception) { }
-        });
+        sampler.Capture(setup, sampled => { if (sampled != null && !IsDisposed && screening) Sampled(sampled); });
     }
 
     void Sampled(int[] sampled)
     {
-        bool fresh = shown == null || shown.Length != sampled.Length;
-        if (fresh) shown = new int[sampled.Length];
-        bool refresh = DateTime.UtcNow >= nextRefresh;
-        if (refresh) nextRefresh = DateTime.UtcNow.AddSeconds(2);
-        var last = framed;
-        bool changed = refresh || fresh || last == null || last.Length != sampled.Length;
-        for (int area = 0; area < sampled.Length; area++)
-        {
-            int target = ScreenCapture.Boost(sampled[area], setup.Boost);
-            shown[area] = setup.Smooth && !fresh ? ScreenCapture.Blend(shown[area], target, 0.45) : target;
-            if (!changed && ScreenCapture.Distance(shown[area], last[area]) > 6) changed = true;
-        }
-        if (!changed) return;
-        var frame = (int[])shown.Clone();
+        bool refresh;
+        if (!sampler.Mix(sampled, setup, framed, false, out refresh)) return;
+        var frame = (int[])sampler.Shown.Clone();
         int level = setup.Bright;
         var listed = zones;
         if (listed == null) return;
@@ -836,27 +828,16 @@ class ZonesPage : DevicePage
         if (!screening || !Visible || snapping) return;
         snapping = true;
         var monitor = ScreenCapture.Find(setup.Monitor).Bounds;
-        int width = preview.Width, height = Math.Max(1, width * monitor.Height / Math.Max(1, monitor.Width));
-        var context = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
-        ThreadPool.QueueUserWorkItem(state =>
+        ScreenCapture.Shoot(monitor, preview.Width, image =>
         {
-            Bitmap image = null;
-            try { image = ScreenCapture.Shrink(monitor, width, height); } catch (Exception) { }
-            try
-            {
-                context.Post(posted =>
-                {
-                    snapping = false;
-                    if (image == null) return;
-                    if (IsDisposed) { image.Dispose(); return; }
-                    var old = preview.Image;
-                    preview.Monitor = monitor.Size;
-                    preview.Image = image;
-                    preview.Invalidate();
-                    if (old != null) old.Dispose();
-                }, null);
-            }
-            catch (Exception) { if (image != null) image.Dispose(); }
+            snapping = false;
+            if (image == null) return;
+            if (IsDisposed) { image.Dispose(); return; }
+            var old = preview.Image;
+            preview.Monitor = monitor.Size;
+            preview.Image = image;
+            preview.Invalidate();
+            if (old != null) old.Dispose();
         });
     }
 
@@ -874,6 +855,8 @@ class ZonesPage : DevicePage
         rows.ShowRow(lighting, zoneRow, listed == null || segZones.Count > 1);
         foreach (int row in new[] { screenRow, monitorRow, boostRow, rateRow, smoothRow }) rows.ShowRow(lighting, row, !keyboard && screening);
         rows.ShowRow(lighting, pauseRow, !keyboard);
+        ShowPowerOn(StartupEffect.Effect, startupRow, startupToggle);
+        ShowPowerOn(StartupEffect.Demo, demoRow, demoToggle);
         rows.ShowRow(lighting, colorRow, !monochrome);
         rows.ShowRow(lighting, directionRow, listed == null
             || ZoneLighting.Effects.Any(info => info.Direction && listed.Any(zone => zone.ContainsKey(info.Id))));
@@ -882,7 +865,7 @@ class ZonesPage : DevicePage
         zonePicker.Enabled = ready && !screening;
         zoneText.Enable(ready && !screening);
         zoneText.Hint.Text = mixed && !screening ? "Zones differ" : picture != null ? "Click a key to pick its zone"
-            : speakers != null ? "Click a light to pick it" : "The lights to set";
+            : speakers != null ? "Click a light to pick it" : "";
         zonePicker.Index = picked;
         zonePicker.Invalidate();
         // Audio is sent as Static, so it's listed where Static is; Screen and the live effects cover every zone, so only on All.
@@ -898,10 +881,10 @@ class ZonesPage : DevicePage
         effects.Index = screening ? shownEffects.IndexOf(ScreenEffect) : known ? shownEffects.IndexOf(displayed.Effect) : -1;
         effects.Invalidate();
         effectText.Enable(ready);
-        effectText.Hint.Text = screening ? "The lights follow the screen"
+        effectText.Hint.Text = screening ? ""
             : known && IsLive(displayed) ? "Drawn by G-Lite, key by key"
             : known && displayed.Effect == ZoneLighting.Audio.Id ? "Follows the PC's sound"
-            : known || !ready ? "What the lighting does"
+            : known || !ready ? ""
             : keyboard ? "The keyboard's own lighting, until you pick one"
             : "The speakers' own lighting, until you pick one";
 
@@ -918,8 +901,7 @@ class ZonesPage : DevicePage
         int level = screening ? setup.Bright : known ? displayed.Bright : 100;
         brightText.Enable(hasBrightness);
         // G HUB gives a one-colour keyboard a slider from black to white; G-Lite sends white, scaled by Brightness, which is the same.
-        brightText.Hint.Text = monochrome ? "One color: within the keyboard's own level (F7)"
-            : screening ? "How bright the screen's colors are" : "How bright the lights are";
+        brightText.Hint.Text = monochrome ? "Within the keyboard's own level (F7)" : "";
         bright.Enabled = hasBrightness;
         // Not while they're dragged (the refresh at each send runs then): Brightness at 0 is kept as 1. MouseUp refreshes them.
         if (!bright.Capture) bright.Value = level;
@@ -1125,25 +1107,56 @@ class ZonesPage : DevicePage
         }
     }
 
+    void ShowPowerOn(int setting, int row, Toggle toggle)
+    {
+        bool has = powerOn != null && powerOn.ContainsKey(setting);
+        rows.ShowRow(saving, row, has);
+        toggle.Checked = has && powerOn[setting];
+    }
+
+    // Written to the device at once, like G HUB's "Device startup effect".
+    void SetPowerOn(int setting, bool on)
+    {
+        bool was;
+        if (loading || powerOn == null || !powerOn.TryGetValue(setting, out was) || was == on) return;
+        string name = setting == StartupEffect.Effect ? "Startup effect" : "Demo at startup";
+        LogUserAction(name + (on ? " on" : " off"));
+        RunOnDevice(hidpp => StartupEffect.Set(hidpp, found, setting, on), () =>
+        {
+            powerOn[setting] = on;
+            RefreshControls();
+        }, message =>
+        {
+            ShowStatus("The " + noun + " didn't take " + name + ": " + message, true);
+            RefreshControls();
+        });
+    }
+
     public override void Load()
     {
         debounce.Stop();
         ShowStatus("Reading the " + noun + "…");
         List<Dictionary<int, int>> read = null;
+        Dictionary<int, bool> powerOnRead = null;
         var want = current == null || screening ? null
             : current.Select(zoneLight => zoneLight == null ? null : zoneLight.Clone()).ToArray();
         RunOnDevice(hidpp =>
         {
             bool oneColor;
             read = ZoneLighting.Zones(hidpp, out oneColor);
+            try { powerOnRead = StartupEffect.Read(hidpp, found); }
+            catch (HidppError) { }
+            catch (NotSupportedException) { }
+            catch (TimeoutException) { }
             monochrome = oneColor;
             if (picture != null && layout < 0 && found.Has(0x4540))
-                try { layout = hidpp.Call(hidpp.FeatureIndex(0x4540), 0)[0]; } catch (HidppError) { layout = 0; }
+                try { layout = KeyboardCalls.LayoutCode(hidpp); } catch (HidppError) { layout = 0; }
             sent = new MouseLight[Count];
             if (want != null) Apply(hidpp, read, want);
         }, () =>
         {
             zones = read;
+            powerOn = powerOnRead;
             framed = null;
             if (picture != null) keyZones = KeyZones();
             if (keyboard)
@@ -1157,7 +1170,7 @@ class ZonesPage : DevicePage
                     .ToArray();
                 int width = ZonePickerWidth(zonePicker.Items.Length);
                 zonePicker.Width = Scaled(width);
-                zonePicker.Left = Scaled(Rows.Width - Rows.Inset - width);
+                zonePicker.Left = zonePicker.Parent.Width - Scaled(Rows.Inset + width);
                 if (picked > segZones.Count) picked = 0;
             }
             RefreshControls();

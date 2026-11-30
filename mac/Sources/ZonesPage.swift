@@ -35,7 +35,7 @@ final class ZonesPage: DevicePage {
     private var screening: Bool { !keyboard && Settings.get(screenKey) == "1" }
     private var setupKey: String { "screen." + device.settingsKey }
     private lazy var screenBox: ScreenBox = {
-        let box = ScreenBox(setup: follower.setup, brightness: true, lit: "the lights") { ScreenSettings.corners("").zones }
+        let box = ScreenBox(setup: follower.setup, brightness: true) { ScreenSettings.corners("").zones }
         box.changed = { [weak self] setup in
             guard let self = self else { return }
             Settings.set(self.setupKey, setup.toText())
@@ -60,6 +60,9 @@ final class ZonesPage: DevicePage {
             + "your G-Lite presets, but not in the keyboard's memory.")
     } }
     private var lightingSection = NSView(), savingSection = NSView()
+    // The power-on settings the device has, as read (StartupEffect); nil before. Kept on the device, in the Saving section.
+    private var powerOn: [Int: Bool]?
+    private let startupToggle = Ui.toggle(), demoToggle = Ui.toggle()
     private let viewPick = NSSegmentedControl(labels: ["Settings", "Game"], trackingMode: .selectOne, target: nil, action: nil)
     private var showingGame = false
     private lazy var perKey = keyboard && picture != nil && layout?.zones != true && device.has(0x8080)
@@ -95,18 +98,23 @@ final class ZonesPage: DevicePage {
             setZoneLabels(["All"] + ZoneLighting.names)
         }
         rows["zone"] = Rows.row("Zone", "", zonePicker)
-        rows["effect"] = Rows.row("Effect", "What the lighting does", effect)
-        rows["color"] = Rows.row("Color", "The effect's color", color)
-        rows["direction"] = Rows.row("Direction", "Which way the effect moves", direction)
-        rows["bright"] = Rows.row("Brightness", "How bright the lights are", Rows.slider(bright, brightValue))
-        rows["speed"] = Rows.row("Speed", "How fast the effect moves", Rows.slider(speed, speedValue))
+        rows["effect"] = Rows.row("Effect", "", effect)
+        rows["color"] = Rows.row("Color", "", color)
+        rows["direction"] = Rows.row("Direction", "", direction)
+        rows["bright"] = Rows.row("Brightness", "", Rows.slider(bright, brightValue))
+        rows["speed"] = Rows.row("Speed", "", Rows.slider(speed, speedValue))
         var lightRows: [NSView] = [rows["zone"]!, rows["effect"]!]
         if !keyboard { lightRows += screenBox.rows }
         lightRows += ["color", "direction", "bright", "speed"].map { rows[$0]! }
         if !keyboard { lightRows += screenBox.pauseRows }
         lightingSection = Rows.section("Lighting", lightRows)
+        let kept = keyboard ? "keyboard" : "speakers"
+        for toggle in [startupToggle, demoToggle] { toggle.target = self; toggle.action = #selector(powerOnChanged) }
+        rows["startup"] = Rows.row("Startup effect", "Plays at power-on; kept on the " + kept, startupToggle)
+        rows["demo"] = Rows.row("Demo at startup", "Plays from power-on until an effect is set; kept on the " + kept, demoToggle)
         let saving = Rows.section("Saving", [Rows.note("G-Lite can't save to " + (keyboard ? "this keyboard" : "these speakers")
-            + " yet. It keeps your lighting and sets it again when G-Lite starts and when you open this screen.")])
+            + " yet. It keeps your lighting and sets it again when G-Lite starts and when you open this screen."),
+            rows["startup"]!, rows["demo"]!])
         savingSection = saving
         viewPick.target = self; viewPick.action = #selector(viewPicked)
         viewPick.selectedSegment = 0
@@ -458,11 +466,34 @@ final class ZonesPage: DevicePage {
         }
     }
 
+    // Written to the device at once, like G HUB's "Device startup effect".
+    @objc private func powerOnChanged(_ sender: NSSwitch) {
+        let setting = sender == startupToggle ? StartupEffect.effect : StartupEffect.demo
+        let on = sender.state == .on
+        guard let was = powerOn?[setting], was != on else { return }
+        let name = setting == StartupEffect.effect ? "Startup effect" : "Demo at startup"
+        logAction(name + (on ? " on" : " off"))
+        let device = self.device
+        queue.async {
+            do {
+                try StartupEffect.set(try self.connection(), device, setting, on)
+                DispatchQueue.main.async { self.powerOn?[setting] = on; self.refresh() }
+            } catch {
+                DispatchQueue.main.async {
+                    self.status.show("The \(self.noun) didn't take \(name): \(error)", error: true)
+                    self.refresh()
+                }
+            }
+        }
+    }
+
     private func load() {
         status.show("Reading the \(noun)…")
         let want = current
         var read: [[Int: Int]] = [], oneColor = false, code = -1
+        var powerOnRead: [Int: Bool]?
         run({ hidpp in
+            powerOnRead = try? StartupEffect.read(hidpp, self.device)
             code = self.layoutCode(hidpp)
             self.game?.sendAgain(hidpp, self.device.shortName)
             (read, oneColor) = try ZoneLighting.zones(hidpp)
@@ -472,6 +503,7 @@ final class ZonesPage: DevicePage {
         }, done: {
             self.applyLayout(self.picture, self.layout, code)
             self.zones = read
+            self.powerOn = powerOnRead
             if self.keyboard {
                 let listed = Array(read.prefix(self.count))
                 let areas = listed.contains { ZoneLighting.isArea($0[ZoneLighting.place] ?? 0) }
@@ -563,9 +595,9 @@ final class ZonesPage: DevicePage {
             : screening ? "The lights follow the screen"
             : shown.map { live($0.effect) } == true ? "Drawn by G-Lite, key by key"
             : shown?.effect == ZoneLighting.audio.id ? "Follows the Mac's sound"
-            : shown != nil || !ready ? "What the lighting does"
+            : shown != nil || !ready ? ""
             : keyboard ? "The keyboard's own lighting, until you pick one" : "The speakers' own lighting, until you pick one"
-        rows["zone"]?.hint.stringValue = mixed && !screening ? "Zones differ: a change sets all of them"
+        rows["zone"]?.hint.stringValue = mixed && !screening ? "Zones differ"
             : speakers != nil ? "Click a light to pick it" : "The lights to set"
         rows["effect"]?.enable(ready)
         rows["zone"]?.isHidden = keyboard && shownZones.count <= 1
@@ -597,6 +629,10 @@ final class ZonesPage: DevicePage {
         gameBox?.show()
         viewPick.selectedSegment = showingGame ? 1 : 0
         rows["speed"]?.isHidden = !hasSpeed
+        for (key, setting, toggle) in [("startup", StartupEffect.effect, startupToggle), ("demo", StartupEffect.demo, demoToggle)] {
+            rows[key]?.isHidden = powerOn?[setting] == nil
+            toggle.state = powerOn?[setting] == true ? .on : .off
+        }
         rows["bright"]?.isHidden = !hasBrightness
         syncAudio()
         syncLive()

@@ -6,15 +6,25 @@ import IOKit.hid
 // sections and text as Windows, so a report reads the same from either.
 enum Report {
     static let reads: [Int: [Int]] = [
+        // 0x1300, read on the original G502 (docs/G502.md): the count, each LED's info and state, and who controls them.
+        0x1300: [0, 1, 2, 4],
         0x0001: [0, 1], 0x0003: [0, 1], 0x1990: [0, 2, 3, 7, 8], 0x1814: [0], 0x1815: [0, 1], 0x1982: [0, 2], 0x1B04: [0, 1, 2], 0x40A3: [0], 0x4521: [0, 1],
         0x1F20: [0, 1], 0x2110: [0], 0x2111: [0, 1], 0x2121: [0, 1, 3], 0x2150: [0, 1], 0x2201: [0, 1, 2], 0x2202: [0, 1, 2, 3, 4, 5],
-        0x4540: [0], 0x8010: [0], 0x8020: [0], 0x8040: [0, 1], 0x8060: [0, 1], 0x8061: [0, 1, 2], 0x8070: [0, 1, 2], 0x8071: [0],
+        0x4540: [0], 0x8010: [0], 0x8020: [0], 0x8040: [0, 1], 0x8060: [0, 1], 0x8061: [0, 1, 2], 0x8070: [0, 1, 2, 4], 0x8071: [0],
         0x8081: [0], 0x8100: [0, 2, 4, 5, 0xB], 0x8110: [0], 0x8101: [8, 0xC], 0x8300: [0], 0x8310: [0, 1, 2],
+        // The getters in OpenLogi's openlogi-hidpp (0BSD), for the Craft and the MX Master.
+        0x1C00: [0, 1, 2, 3], 0x2100: [0], 0x4531: [0, 1, 2], 0x4600: [0, 1], 0x6501: [0],
     ]
 
-    // Functions that read when their first byte is 0 and write when it's 1: 0x8071 fn 5 (software control), fn 7 (power-mode settings)
-    // and fn 8 (power mode), per docs/lighting-control.md. The report calls them with 0 only.
-    static let getOrSet: [Int: [Int]] = [0x8071: [5, 7, 8]]
+    // Functions that read when their first byte is 0 and write when it's 1: 0x8071 fn 3 (NV settings, the startup effect's among them),
+    // fn 5 (software control), fn 7 (power-mode settings) and fn 8 (power mode), per docs/lighting-control.md and StartupEffect. The
+    // report calls them with 0 only.
+    static let getOrSet: [Int: [Int]] = [0x8071: [3, 5, 7, 8]]
+
+    // The NV settings fn 0 can advertise (0x8070 bytes 1-2, 0x8071 bytes 3-4), from Logitech's descriptions (StartupEffect).
+    static let nvSettings: [(Int, String)] = [(0x0001, "startup effect"), (0x0002, "demo"), (0x0004, "demo at startup"),
+                                              (0x0008, "events display"), (0x0010, "active dimming"), (0x0020, "ramp down to off"),
+                                              (0x0040, "shutdown effect")]
 
     static func isRead(_ feature: Int, _ fn: Int, _ parameters: [UInt8]) -> Bool {
         if reads[feature]?.contains(fn) == true { return true }
@@ -30,6 +40,7 @@ enum Report {
         0x8040: "brightness", 0x8060: "report rate", 0x8070: "LED effects", 0x8071: "RGB effects", 0x8080: "per-key lighting",
         0x8081: "per-key lighting", 0x8100: "onboard profiles", 0x8101: "onboard files", 0x8110: "button spy", 0x8300: "sidetone",
         0x8310: "equalizer",
+        0x4531: "layout for each computer", 0x4600: "crown", 0x1C00: "key assignments", 0x2100: "vertical scrolling", 0x6501: "gestures",
     ]
 
     static func name(_ id: Int) -> String { names[id] ?? "" }
@@ -181,7 +192,13 @@ enum Report {
             + row("Link", found.link + slot + (found.hidpp10 ? ", HID++ 1.0" : "")
                     + (found.wirelessId != 0 ? String(format: ", ID %04X", found.wirelessId) : "") + usb)
             + row("Model", found.models.isEmpty ? "–" : found.models) + row("Firmware", found.firmware.isEmpty ? "–" : found.firmware)
-            + row("Battery", battery()) + row("Screen", screen)
+            + row("Battery", battery()) + row("Screen", screen) + row("Software", runningSoftware(found))
+    }
+
+    // Running alongside, it may take the device: G HUB and LGS put it in host mode, Logi Options+ diverts its keys.
+    private static func runningSoftware(_ found: FoundDevice) -> String {
+        let running = LogitechSoftware.running(for: found)
+        return running.isEmpty ? "no Logitech software running" : running.joined(separator: ", ") + " running"
     }
 
     private static func features(_ reader: Reader, _ found: FoundDevice) -> [Int] {
@@ -250,6 +267,34 @@ enum Report {
             reader.show("this computer", id, 0, [0xFF])
             for host in 0..<3 { reader.show("computer \(host + 1)", id, 0, [UInt8(host)]) }
         case 0x4521: reader.show("can disable", id, 0); reader.show("disabled", id, 1)
+        case 0x1300:
+            let count = reader.show("count", id, 0)
+            for led in 0..<min(Int(count?[0] ?? 0), 8) {
+                reader.show("LED \(led)", id, 1, [UInt8(led)])
+                reader.show("LED \(led) state", id, 4, [UInt8(led)])
+            }
+            reader.show("control", id, 2)
+        case 0x4600: reader.show("info", id, 0); reader.show("mode", id, 1)
+        case 0x2100: reader.show("roller", id, 0)
+        case 0x4531:
+            let info = reader.show("info", id, 0)
+            for descriptor in 0..<min(Int(info?[3] ?? 0), 16) { reader.show("descriptor \(descriptor)", id, 1, [UInt8(descriptor)]) }
+            for host in 0..<min(Int(info?[4] ?? 0), 8) { reader.show("computer \(host + 1)", id, 2, [UInt8(host)]) }
+        case 0x1C00:
+            reader.show("capabilities", id, 0)
+            let count = reader.show("count", id, 1)
+            // FF: the computer in use.
+            for key in 0..<min(Int(count?[0] ?? 0), 32) {
+                if let control = reader.show("key \(key)", id, 2, [UInt8(key), 0xFF]) {
+                    reader.show("key \(key) action", id, 3, [control[0], control[1], 0xFF])
+                }
+            }
+        case 0x6501:
+            // 8 two-byte fields a page; a field whose first byte is 01 ends the list.
+            for field in stride(from: 0, to: 64, by: 8) {
+                guard let page = reader.show("fields \(field)", id, 0, [UInt8(field >> 8), UInt8(field & 0xFF)]),
+                      !(0..<8).contains(where: { page[2 * $0] == 0x01 }) else { break }
+            }
         case 0x8010, 0x8020: reader.show("count", id, 0)
         case 0x8040: reader.show("info", id, 0); reader.show("now", id, 1)
         case 0x8060: reader.show("rates", id, 0); reader.show("now", id, 1)
@@ -261,7 +306,17 @@ enum Report {
                     reader.show("zone \(zoneIndex) effect \(effect)", id, 2, [UInt8(zoneIndex), UInt8(effect), 0xFF, 0])
                 }
             }
+            if let info = info {
+                for (setting, name) in nvSettings where (Int(info[1]) << 8 | Int(info[2])) & setting != 0 {
+                    reader.show(name, id, 4, [UInt8(setting >> 8), UInt8(setting & 0xFF)])
+                }
+            }
         case 0x8071:
+            if let device = reader.show("device", id, 0, [0xFF, 0xFF, 0]) {
+                for (setting, name) in nvSettings where (Int(device[3]) << 8 | Int(device[4])) & setting != 0 {
+                    reader.show(name, id, 3, [0, UInt8(setting >> 8), UInt8(setting & 0xFF)])
+                }
+            }
             for cluster in 0..<8 {
                 if let place = reader.readOnlyCall(id, 0, [UInt8(cluster), 0xFF, 0]) { reader.line("cluster \(cluster)=" + hex(place, " ")) }
                 var effects = 0
@@ -280,7 +335,7 @@ enum Report {
                 for i in 0..<14 { for bit in 0..<8 where bits[2 + i] >> bit & 1 != 0 { lit.append(page * 112 + i * 8 + bit) } }
             }
             reader.line("lit ids=" + lit.map { String(format: "%02X", $0) }.joined(separator: " "))
-        case 0x8100: profiles(reader)
+        case 0x8100: profiles(reader, mouse: found.kind == "mouse")
         case 0x8101:
             let user = file(reader, 0x0000, 16)
             if found.kind == "keyboard" { _ = file(reader, 0x0008, profileSize(user)) }
@@ -303,15 +358,16 @@ enum Report {
             + (reply[2] == 3 ? ", charging" : "")
     }
 
-    private static func profiles(_ reader: Reader) {
+    private static func profiles(_ reader: Reader, mouse: Bool) {
         let info = reader.show("info", 0x8100, 0)
-        reader.show("mode", 0x8100, 2)
-        reader.show("current", 0x8100, 4)
+        let mode = reader.show("mode", 0x8100, 2)
+        let current = reader.show("current", 0x8100, 4)
         reader.show("dpi index", 0x8100, 0xB)
         guard let info = info else { return }
         let size = Int(info[7]) << 8 | Int(info[8])
         if size < 16 || size > 0x1000 { reader.line("sector size \(size), not read"); return }
         let directory = sector(reader, 0x0000, size)
+        if mouse { reader.line("profiles shown=" + shownProfiles(info, mode, current, directory)) }
         var sectors: [Int] = []
         var i = 0
         while let directory = directory, i + 1 < directory.count && sectors.count < 8 {
@@ -324,6 +380,16 @@ enum Report {
         _ = sector(reader, 0x0100, size)
         for profile in stride(from: 1, through: min(Int(info[4]), 8), by: 1) { _ = sector(reader, 0x0100 + profile, size) }
         otherSectors(reader, min(Int(info[6]), 32), sectors, size)
+    }
+
+    // What a mouse screen shows in its footer, P1, P2 (off)…, or why nothing.
+    static func shownProfiles(_ info: [UInt8], _ mode: [UInt8]?, _ current: [UInt8]?, _ directory: [UInt8]?) -> String {
+        guard let mode = mode, let current = current else { return "none, the mode or the running profile wasn't read" }
+        if mode[0] != 1 { return "none, host mode" }
+        let running = Int(current[0]) << 8 | Int(current[1])
+        let (shown, off, why) = MouseProtocol.shownProfiles(info, directory, running)
+        if let why = why { return "none, " + why }
+        return shown.map { "P\($0)" + (off.contains($0) ? " (off)" : "") }.joined(separator: " ") + ", running P\(running)"
     }
 
     // Every other user sector, for the macros: a button entry 00 <sector> <offset> points to one, and a macro too long for a sector

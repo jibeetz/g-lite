@@ -1,0 +1,89 @@
+open
+  1B04 fn0
+  1B04 fn1
+  1B04 fn1  01
+  1B04 fn1  02
+  1B04 fn2  00 52
+  1B04 fn1  03
+  1B04 fn2  00 53
+  1B04 fn3  00 53 02
+  1B04 fn1  04
+  1B04 fn2  00 56
+  1B04 fn3  00 56 02
+  1B04 fn1  05
+  1B04 fn2  00 C3
+  1B04 fn3  00 C3 22
+  1B04 fn1  06
+  1B04 fn2  00 C4
+  1B04 fn3  00 C4 02
+  1B04 fn1  07
+  1B04 fn2  00 D7
+  6501 fn0
+  6501 fn3  00 01 01
+  6501 fn4  00 01 01
+  2201 fn1
+  2201 fn2
+  2110 fn0
+  2121 fn0
+  2121 fn1
+  6501 fn0
+  6501 fn1  00 01 01
+  1B04 fn0
+  1B04 fn1
+  1B04 fn1  01
+  1B04 fn1  02
+  1B04 fn1  03
+  1B04 fn1  04
+  1B04 fn1  05
+  1B04 fn1  06
+  1B04 fn1  07
+  1B04 fn2  00 52
+  1B04 fn2  00 53
+  1B04 fn2  00 56
+  1B04 fn2  00 C3
+  1B04 fn2  00 C4
+  1814 fn0
+  = status "The thumb wheel and 4 buttons Logi Options+ had taken over work again." [Report] G-Lite preset=– [New…] […] View=Settings Speed=16 Wheel mode=Ratchet SmartShift=on Switch to free spin at=9 Invert scrolling=off Natural scrolling=on Computer=1 [Revert (off)]
+pick Wheel mode Free spin
+  2110 fn1  01
+  = status "Applied to the mouse." [Report] G-Lite preset=– [New…] […] View=Settings Speed=16 Wheel mode=Free spin SmartShift=on Switch to free spin at=9 Invert scrolling=off Natural scrolling=on Computer=1 [Revert]
+press Natural scrolling
+  6501 fn2  00 01 01
+  = status "Applied to the mouse." [Report] G-Lite preset=– [New…] […] View=Settings Speed=16 Wheel mode=Free spin SmartShift=on Switch to free spin at=9 Invert scrolling=off Natural scrolling=off Computer=1 [Revert]
+pick View Bindings
+  = status "Applied to the mouse." [Report] G-Lite preset=– [New…] […] View=Bindings Middle click=Middle click Back=Back Forward=Forward Gesture button=Gesture button Mode shift button=Mode shift button [Revert]
+pick Back Forward
+  1B04 fn3  00 53 00 00 56
+  = status "Applied to the mouse." [Report] G-Lite preset=– [New…] […] View=Bindings Middle click=Middle click Back=Forward Forward=Forward Gesture button=Gesture button Mode shift button=Mode shift button [Revert]
+pick Gesture button Middle click
+  1B04 fn3  00 C3 00 00 52
+  = status "Applied to the mouse." [Report] G-Lite preset=– [New…] […] View=Bindings Middle click=Middle click Back=Forward Forward=Forward Gesture button=Middle click Mode shift button=Mode shift button [Revert]
+the mouse resets and connects again
+  2201 fn1
+  2201 fn2
+  2110 fn0
+  2121 fn0
+  2121 fn1
+  6501 fn0
+  6501 fn1  00 01 01
+  1B04 fn0
+  1B04 fn1
+  1B04 fn1  01
+  1B04 fn1  02
+  1B04 fn1  03
+  1B04 fn1  04
+  1B04 fn1  05
+  1B04 fn1  06
+  1B04 fn1  07
+  1B04 fn2  00 52
+  1B04 fn2  00 53
+  1B04 fn2  00 56
+  1B04 fn2  00 C3
+  1B04 fn2  00 C4
+  1814 fn0
+  1B04 fn3  00 53 00 00 56
+  1B04 fn3  00 C3 00 00 52
+  = status "" [Report] G-Lite preset=– [New…] […] View=Bindings Middle click=Middle click Back=Forward Forward=Forward Gesture button=Middle click Mode shift button=Mode shift button [Revert (off)]
+pick Back Back
+  1B04 fn3  00 53 00 00 53
+  = status "Applied to the mouse." [Report] G-Lite preset=– [New…] […] View=Bindings Middle click=Middle click Back=Back Forward=Forward Gesture button=Middle click Mode shift button=Mode shift button [Revert]

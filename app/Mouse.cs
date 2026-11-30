@@ -6,9 +6,21 @@ class MouseLight
 {
     public byte Effect = 0x01;
     public int Color = 0xFFFFFF, Period = 5000, Bright = 100, Direction = 6;
-    public MouseLight Clone() { return (MouseLight)MemberwiseClone(); }
+    // Each LED's colour for MouseProtocol.EachLed, in the order of 0x8081's ids; null otherwise.
+    public int[] Leds;
 
-    public string ToText() { return string.Join(",", Effect, Color.ToString("X6"), Period, Bright); }
+    public MouseLight Clone()
+    {
+        var copy = (MouseLight)MemberwiseClone();
+        if (Leds != null) copy.Leds = (int[])Leds.Clone();
+        return copy;
+    }
+
+    // The LEDs' colours after the others, space-separated, only when there are some, so older text stays the same.
+    public string ToText()
+    {
+        return string.Join(",", Effect, Color.ToString("X6"), Period, Bright) + (Leds == null ? "" : "," + LedsText(Leds));
+    }
 
     public static MouseLight FromText(string text)
     {
@@ -16,14 +28,24 @@ class MouseLight
         return new MouseLight
         {
             Effect = byte.Parse(parts[0]), Color = int.Parse(parts[1], NumberStyles.HexNumber),
-            Period = int.Parse(parts[2]), Bright = int.Parse(parts[3])
+            Period = int.Parse(parts[2]), Bright = int.Parse(parts[3]), Leds = parts.Length > 4 ? LedsFrom(parts[4]) : null
         };
+    }
+
+    public static string LedsText(int[] leds) { return string.Join(" ", leds.Select(color => color.ToString("X6"))); }
+
+    public static int[] LedsFrom(string text)
+    {
+        var colors = text.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+        return colors.Length == 0 ? null : colors.Select(color => int.Parse(color, NumberStyles.HexNumber) & 0xFFFFFF).ToArray();
     }
 
     public bool Same(MouseLight other)
     {
         return other != null && Effect == other.Effect && Color == other.Color && Period == other.Period && Bright == other.Bright
-            && (Effect != 0x04 || Direction == other.Direction);
+            && (Effect != 0x04 || Direction == other.Direction)
+            && (Effect != MouseProtocol.EachLed
+                || (Leds == null ? other.Leds == null : other.Leds != null && Leds.SequenceEqual(other.Leds)));
     }
 }
 
@@ -43,11 +65,14 @@ class MouseSettings
         };
     }
 
+    // Each LED's colours (MouseLight.Leds) after the buttons, which are left empty when there are none.
     public string ToText()
     {
         var light = Light ?? new MouseLight();
         var text = string.Join(",", Dpi, light.Effect, light.Color.ToString("X6"), light.Period, light.Bright, Rate);
-        if (Buttons != null) text += "," + string.Concat(Buttons.Select(binding => BitConverter.ToString(binding).Replace("-", "")));
+        if (Buttons != null || light.Leds != null)
+            text += "," + (Buttons == null ? "" : string.Concat(Buttons.Select(binding => BitConverter.ToString(binding).Replace("-", ""))));
+        if (light.Leds != null) text += "," + MouseLight.LedsText(light.Leds);
         return text;
     }
 
@@ -60,7 +85,7 @@ class MouseSettings
             Light = new MouseLight
             {
                 Effect = byte.Parse(parts[1]), Color = int.Parse(parts[2], NumberStyles.HexNumber),
-                Period = int.Parse(parts[3]), Bright = int.Parse(parts[4])
+                Period = int.Parse(parts[3]), Bright = int.Parse(parts[4]), Leds = parts.Length > 7 ? MouseLight.LedsFrom(parts[7]) : null
             },
             Rate = parts.Length > 5 ? int.Parse(parts[5]) : 0,
             Buttons = parts.Length > 6 && parts[6].Length % 8 == 0 && parts[6].Length > 0
@@ -81,6 +106,8 @@ interface IMouse
     MouseProtocol.State Read(Hidpp hidpp);
     void SendDpi(Hidpp hidpp, MouseProtocol.State state, MouseSettings want, MouseSettings sent);
     void SetLight(Hidpp hidpp, MouseProtocol.State state, MouseLight light);
+    // Gives back a light control SetLight kept (the original G502's 0x1300); nothing on the others.
+    void ReleaseLight(Hidpp hidpp);
     void SetRate(Hidpp hidpp, int hz);
     void SetInvert(Hidpp hidpp, bool on);
     byte[] ReadProfile(Hidpp hidpp, MouseProtocol.State state);
@@ -119,14 +146,30 @@ class HidppMouse : IMouse
         else MouseProtocol.SetDpi(hidpp, want.Dpi);
     }
 
-    public void SetLight(Hidpp hidpp, MouseProtocol.State state, MouseLight light) { MouseProtocol.SetLight(hidpp, state, light); }
+    // Whether G-Lite holds 0x1300's software control: here rather than in the State each load replaces, which forgot it was held.
+    // Only the page's work queue touches it.
+    bool ledsHeld;
+
+    public void SetLight(Hidpp hidpp, MouseProtocol.State state, MouseLight light)
+    {
+        if (state.LedLogo < 0) { MouseProtocol.SetLight(hidpp, state, light); return; }
+        if (!ledsHeld) { MouseProtocol.TakeLeds(hidpp); ledsHeld = true; }
+        MouseProtocol.SetLogo(hidpp, state.LedLogo, light);
+    }
+
+    public void ReleaseLight(Hidpp hidpp)
+    {
+        if (!ledsHeld) return;
+        MouseProtocol.ReleaseLeds(hidpp);
+        ledsHeld = false;
+    }
     public void SetRate(Hidpp hidpp, int hz) { MouseProtocol.SetRate(hidpp, hz); }
     public void SetInvert(Hidpp hidpp, bool on) { MouseProtocol.SetInvert(hidpp, on); }
     public byte[] ReadProfile(Hidpp hidpp, MouseProtocol.State state)
     {
         return MouseProtocol.ReadSector(hidpp, state.Sector, state.SectorSize);
     }
-    // The LED records of formats 4 and 5 aren't checked, so they're kept: a zone count of 0 leaves them.
+    // The LED records of formats 4 and 5 aren't checked (format 1 has none), so they're kept: a zone count of 0 leaves them.
     byte[] Build(byte[] now, MouseSettings want, MouseProtocol.State state)
     {
         if (Wide) return MouseProtocol.BuildWide(now, want, state.Wired);
@@ -147,7 +190,7 @@ class HidppMouse : IMouse
     // `02` then `01`, tried by PeriHub on a G502 HERO), done only when the mouse runs its onboard profiles.
     public void Restore(Hidpp hidpp, MouseProtocol.State state, byte[] now, byte[] data)
     {
-        var restored = data ?? MouseProtocol.Factory(MouseProtocol.ReadSector(hidpp, MouseProtocol.RomSector, state.SectorSize), now, state);
+        var restored = data ?? MouseProtocol.Factory(MouseProtocol.ReadSector(hidpp, MouseProtocol.FactorySector(state), state.SectorSize), now, state);
         MouseProtocol.Store(hidpp, state, restored);
         if (state.Onboard)
         {

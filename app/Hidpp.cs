@@ -336,21 +336,23 @@ class Hidpp : IDisposable
     {
         using (var handle = CreateFile(path, 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero))
         {
-            IntPtr data;
-            int length = 1;
-            if (!handle.IsInvalid && HidD_GetPreparsedData(handle, out data))
-            {
-                var caps = new short[HidCaps.Length];
-                HidP_GetCaps(data, caps);
-                HidD_FreePreparsedData(data);
-                length = Math.Max(1, (int)caps[HidCaps.InputLength]);
-            }
-            var buffer = new byte[length];
+            var buffer = new byte[handle.IsInvalid ? 1 : InputLength(handle)];
             buffer[0] = id;
             if (handle.IsInvalid || !HidD_GetInputReport(handle, buffer, buffer.Length))
                 throw new IOException("Couldn't read input report " + id.ToString("X2") + " (error " + Marshal.GetLastWin32Error() + ")");
             return buffer;
         }
+    }
+
+    // The collection's input report length with its id, at least 1.
+    public static int InputLength(SafeFileHandle handle)
+    {
+        IntPtr data;
+        if (!HidD_GetPreparsedData(handle, out data)) return 1;
+        var caps = new short[HidCaps.Length];
+        HidP_GetCaps(data, caps);
+        HidD_FreePreparsedData(data);
+        return Math.Max(1, (int)caps[HidCaps.InputLength]);
     }
 
     int FeatureLength(SafeFileHandle handle)

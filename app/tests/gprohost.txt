@@ -1,0 +1,310 @@
+open
+  2201 fn1
+  2201 fn2
+  8060 fn0
+  8060 fn1
+  8070 fn0
+  8070 fn1  00 FF
+  8070 fn2  00 00 FF
+  8070 fn2  00 01 FF
+  8070 fn2  00 02 FF
+  8070 fn2  00 03 FF
+  8070 fn1  01 FF
+  8070 fn2  01 00 FF
+  8070 fn2  01 01 FF
+  8070 fn2  01 02 FF
+  8070 fn2  01 03 FF
+  8100 fn2
+  8070 fn0
+  = status "In software mode: G HUB runs the mouse, not its onboard profiles." [Report] [Backups] G-Lite preset=– [New…] […] DPI=38 Report rate=1k Effect=- Brightness=100 (off) Speed=0 (off) [Stop G HUB] [Revert (off)]
+press Stop G HUB
+  2201 fn1
+  2201 fn2
+  8060 fn0
+  8060 fn1
+  8070 fn0
+  8070 fn1  00 FF
+  8070 fn2  00 00 FF
+  8070 fn2  00 01 FF
+  8070 fn2  00 02 FF
+  8070 fn2  00 03 FF
+  8070 fn1  01 FF
+  8070 fn2  01 00 FF
+  8070 fn2  01 01 FF
+  8070 fn2  01 02 FF
+  8070 fn2  01 03 FF
+  8100 fn2
+  8070 fn0
+  8100 fn1  01
+  2201 fn1
+  2201 fn2
+  8060 fn0
+  8060 fn1
+  8070 fn0
+  8070 fn1  00 FF
+  8070 fn2  00 00 FF
+  8070 fn2  00 01 FF
+  8070 fn2  00 02 FF
+  8070 fn2  00 03 FF
+  8070 fn1  01 FF
+  8070 fn2  01 00 FF
+  8070 fn2  01 01 FF
+  8070 fn2  01 02 FF
+  8070 fn2  01 03 FF
+  8100 fn2
+  8100 fn0
+  8100 fn4
+  8100 fn5  00 01
+  8100 fn5  00 01 00 10
+  8100 fn5  00 01 00 20
+  8100 fn5  00 01 00 30
+  8100 fn5  00 01 00 40
+  8100 fn5  00 01 00 50
+  8100 fn5  00 01 00 60
+  8100 fn5  00 01 00 70
+  8100 fn5  00 01 00 80
+  8100 fn5  00 01 00 90
+  8100 fn5  00 01 00 A0
+  8100 fn5  00 01 00 B0
+  8100 fn5  00 01 00 C0
+  8100 fn5  00 01 00 D0
+  8100 fn5  00 01 00 E0
+  8100 fn5  00 01 00 EF
+  8100 fn5
+  8100 fn5  00 00 00 10
+  8100 fnB
+  = status "Back on its onboard profiles: it was left in software mode." [Report] [Backups] G-Lite preset=– [New…] […] View=Settings DPI stage=2000 DPI=38 Report rate=1k Effect=Static <Color FFFFFF> Brightness=50 Speed=0 (off) Onboard profile=P1 [Revert (off)] [Save to P1 (off)]
+pick DPI stage 3200
+  8100 fnC  03
+  = status "Applied to the mouse, not saved on it yet" [Report] [Backups] G-Lite preset=– [New…] […] View=Settings DPI stage=3200 DPI=62 Report rate=1k Effect=Static <Color FFFFFF> Brightness=50 Speed=0 (off) Onboard profile=P1 [Revert] [Save to P1]
+G HUB starts and takes the mouse
+  = status "Applied to the mouse, not saved on it yet" [Report] [Backups] G-Lite preset=– [New…] […] View=Settings DPI stage=3200 DPI=62 Report rate=1k Effect=Static <Color FFFFFF> Brightness=50 Speed=0 (off) Onboard profile=P1 [Revert] [Save to P1]
+press Save to P1
+  8100 fn2
+  2201 fn1
+  2201 fn2
+  8060 fn0
+  8060 fn1
+  8070 fn0
+  8070 fn1  00 FF
+  8070 fn2  00 00 FF
+  8070 fn2  00 01 FF
+  8070 fn2  00 02 FF
+  8070 fn2  00 03 FF
+  8070 fn1  01 FF
+  8070 fn2  01 00 FF
+  8070 fn2  01 01 FF
+  8070 fn2  01 02 FF
+  8070 fn2  01 03 FF
+  8100 fn2
+  8070 fn0
+  = status "Nothing changed on the mouse: it left its onboard profiles since it was read." [Report] [Backups] G-Lite preset=– [New…] […] DPI=62 Report rate=1k Effect=Static <Color FFFFFF> Brightness=50 Speed=0 (off) [Revert]
+Settings stops G HUB
+  2201 fn1
+  2201 fn2
+  8060 fn0
+  8060 fn1
+  8070 fn0
+  8070 fn1  00 FF
+  8070 fn2  00 00 FF
+  8070 fn2  00 01 FF
+  8070 fn2  00 02 FF
+  8070 fn2  00 03 FF
+  8070 fn1  01 FF
+  8070 fn2  01 00 FF
+  8070 fn2  01 01 FF
+  8070 fn2  01 02 FF
+  8070 fn2  01 03 FF
+  8100 fn2
+  8070 fn0
+  8100 fn1  01
+  2201 fn1
+  2201 fn2
+  8060 fn0
+  8060 fn1
+  8070 fn0
+  8070 fn1  00 FF
+  8070 fn2  00 00 FF
+  8070 fn2  00 01 FF
+  8070 fn2  00 02 FF
+  8070 fn2  00 03 FF
+  8070 fn1  01 FF
+  8070 fn2  01 00 FF
+  8070 fn2  01 01 FF
+  8070 fn2  01 02 FF
+  8070 fn2  01 03 FF
+  8100 fn2
+  8100 fn0
+  8100 fn4
+  8100 fn5  00 01
+  8100 fn5  00 01 00 10
+  8100 fn5  00 01 00 20
+  8100 fn5  00 01 00 30
+  8100 fn5  00 01 00 40
+  8100 fn5  00 01 00 50
+  8100 fn5  00 01 00 60
+  8100 fn5  00 01 00 70
+  8100 fn5  00 01 00 80
+  8100 fn5  00 01 00 90
+  8100 fn5  00 01 00 A0
+  8100 fn5  00 01 00 B0
+  8100 fn5  00 01 00 C0
+  8100 fn5  00 01 00 D0
+  8100 fn5  00 01 00 E0
+  8100 fn5  00 01 00 EF
+  8100 fn5
+  8100 fn5  00 00 00 10
+  8100 fnB
+  = status "Back on its onboard profiles: it was left in software mode." [Report] [Backups] G-Lite preset=– [New…] […] View=Settings DPI stage=3200 DPI=62 Report rate=1k Effect=Static <Color FFFFFF> Brightness=50 Speed=0 (off) Onboard profile=P1 [Revert] [Save to P1]
+press Save to P1
+  8100 fn2
+  8100 fn5  00 01
+  8100 fn5  00 01 00 10
+  8100 fn5  00 01 00 20
+  8100 fn5  00 01 00 30
+  8100 fn5  00 01 00 40
+  8100 fn5  00 01 00 50
+  8100 fn5  00 01 00 60
+  8100 fn5  00 01 00 70
+  8100 fn5  00 01 00 80
+  8100 fn5  00 01 00 90
+  8100 fn5  00 01 00 A0
+  8100 fn5  00 01 00 B0
+  8100 fn5  00 01 00 C0
+  8100 fn5  00 01 00 D0
+  8100 fn5  00 01 00 E0
+  8100 fn5  00 01 00 EF
+  8100 fn6  00 01 00 00 00 FF
+  8100 fn7  01 03 00 90 01 20 03 D0 07 80 0C 00 19 FF FF FF
+  8100 fn7  FF 00 FF FF FF FF FF FF FF FF FF FF FF FF FF FF
+  8100 fn7  80 01 00 01 80 01 00 02 80 01 00 04 80 01 00 08
+  8100 fn7  80 01 00 10 90 05 00 00 80 01 00 08 80 01 00 10
+  8100 fn7  FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF
+  8100 fn7  FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF
+  8100 fn7  FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF
+  8100 fn7  FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF
+  8100 fn7  FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF
+  8100 fn7  FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF
+  8100 fn7  44 00 65 00 66 00 61 00 75 00 6C 00 74
+  8100 fn7
+  8100 fn7
+  8100 fn7  01 7F 7F 7F 00 00 00 00 00 00 00 01 7F 7F 7F
+  8100 fn7  00 00 00 00 00 00 FF FF FF FF FF FF FF FF FF FF
+  8100 fn7  FF FF FF FF FF FF FF FF FF FF FF FF FF FB C4
+  8100 fn8
+  8100 fn5  00 01
+  8100 fn5  00 01 00 10
+  8100 fn5  00 01 00 20
+  8100 fn5  00 01 00 30
+  8100 fn5  00 01 00 40
+  8100 fn5  00 01 00 50
+  8100 fn5  00 01 00 60
+  8100 fn5  00 01 00 70
+  8100 fn5  00 01 00 80
+  8100 fn5  00 01 00 90
+  8100 fn5  00 01 00 A0
+  8100 fn5  00 01 00 B0
+  8100 fn5  00 01 00 C0
+  8100 fn5  00 01 00 D0
+  8100 fn5  00 01 00 E0
+  8100 fn5  00 01 00 EF
+  8100 fn3  00 01
+  2201 fn1
+  2201 fn2
+  8060 fn0
+  8060 fn1
+  8070 fn0
+  8070 fn1  00 FF
+  8070 fn2  00 00 FF
+  8070 fn2  00 01 FF
+  8070 fn2  00 02 FF
+  8070 fn2  00 03 FF
+  8070 fn1  01 FF
+  8070 fn2  01 00 FF
+  8070 fn2  01 01 FF
+  8070 fn2  01 02 FF
+  8070 fn2  01 03 FF
+  8100 fn2
+  8100 fn0
+  8100 fn4
+  8100 fn5  00 01
+  8100 fn5  00 01 00 10
+  8100 fn5  00 01 00 20
+  8100 fn5  00 01 00 30
+  8100 fn5  00 01 00 40
+  8100 fn5  00 01 00 50
+  8100 fn5  00 01 00 60
+  8100 fn5  00 01 00 70
+  8100 fn5  00 01 00 80
+  8100 fn5  00 01 00 90
+  8100 fn5  00 01 00 A0
+  8100 fn5  00 01 00 B0
+  8100 fn5  00 01 00 C0
+  8100 fn5  00 01 00 D0
+  8100 fn5  00 01 00 E0
+  8100 fn5  00 01 00 EF
+  8100 fn5
+  8100 fn5  00 00 00 10
+  8100 fnB
+  8070 fn0
+  = status "Saved to the mouse" [Report] [Backups] G-Lite preset=– [New…] […] View=Settings DPI stage=3200 DPI=62 Report rate=1k Effect=Static <Color FFFFFF> Brightness=50 Speed=0 (off) Onboard profile=P1 [Revert (off)] [Save to P1 (off)]
+check the picked stage is saved as P1's default
+  = status "Saved to the mouse" [Report] [Backups] G-Lite preset=– [New…] […] View=Settings DPI stage=3200 DPI=62 Report rate=1k Effect=Static <Color FFFFFF> Brightness=50 Speed=0 (off) Onboard profile=P1 [Revert (off)] [Save to P1 (off)]
+with G HUB stopped
+open
+  2201 fn1
+  2201 fn2
+  8060 fn0
+  8060 fn1
+  8070 fn0
+  8070 fn1  00 FF
+  8070 fn2  00 00 FF
+  8070 fn2  00 01 FF
+  8070 fn2  00 02 FF
+  8070 fn2  00 03 FF
+  8070 fn1  01 FF
+  8070 fn2  01 00 FF
+  8070 fn2  01 01 FF
+  8070 fn2  01 02 FF
+  8070 fn2  01 03 FF
+  8100 fn2
+  8070 fn0
+  8100 fn1  01
+  2201 fn1
+  2201 fn2
+  8060 fn0
+  8060 fn1
+  8070 fn0
+  8070 fn1  00 FF
+  8070 fn2  00 00 FF
+  8070 fn2  00 01 FF
+  8070 fn2  00 02 FF
+  8070 fn2  00 03 FF
+  8070 fn1  01 FF
+  8070 fn2  01 00 FF
+  8070 fn2  01 01 FF
+  8070 fn2  01 02 FF
+  8070 fn2  01 03 FF
+  8100 fn2
+  8100 fn0
+  8100 fn4
+  8100 fn5  00 01
+  8100 fn5  00 01 00 10
+  8100 fn5  00 01 00 20
+  8100 fn5  00 01 00 30
+  8100 fn5  00 01 00 40
+  8100 fn5  00 01 00 50
+  8100 fn5  00 01 00 60
+  8100 fn5  00 01 00 70
+  8100 fn5  00 01 00 80
+  8100 fn5  00 01 00 90
+  8100 fn5  00 01 00 A0
+  8100 fn5  00 01 00 B0
+  8100 fn5  00 01 00 C0
+  8100 fn5  00 01 00 D0
+  8100 fn5  00 01 00 E0
+  8100 fn5  00 01 00 EF
+  8100 fn5
+  8100 fn5  00 00 00 10
+  8100 fnB
+  = status "Back on its onboard profiles: it was left in software mode." [Report] [Backups] G-Lite preset=– [New…] […] View=Settings DPI stage=2000 DPI=38 Report rate=1k Effect=Static <Color FFFFFF> Brightness=50 Speed=0 (off) Onboard profile=P1 [Revert (off)] [Save to P1 (off)]

@@ -21,6 +21,7 @@ open
   8070 fn1  05 FF
   8070 fn2  05 00 FF
   8070 fn2  05 01 FF
+  8070 fn0
   4540 fn0
   = status "" [Report] G-Lite preset=– [New…] […] Zone=All Effect=- Direction=- (off) Brightness=100 (off) Speed=0 (off) [Revert (off)]
 pick Effect Static

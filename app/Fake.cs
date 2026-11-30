@@ -157,6 +157,8 @@ class FakeSpeaker : Hidpp
     public readonly byte[][] Live = new byte[6][];
     public int Count = 4;
     public bool G213, G413, PerKey;
+    // The G413's startup effect (its fn 0 advertises it): fn 4 reads it, fn 5 sets it, 1 on, 2 off (docs/G413.md).
+    public byte StartupState = 1;
     public readonly SortedSet<int> GameKeys = new SortedSet<int>();
     // 0x8080: colours by USB usage as fn 3 left them, and the frames fn 5 showed.
     public readonly Dictionary<int, int> KeyColors = new Dictionary<int, int>();
@@ -213,6 +215,11 @@ class FakeSpeaker : Hidpp
                     throw new HidppError(2, "invalid argument");
                 Live[parameters[0]] = parameters.Take(12).ToArray();
             }
+            else if ((fn == 4 || fn == 5) && G413)
+            {
+                if (fn == 5) StartupState = parameters[2];
+                reply[0] = 0x00; reply[1] = 0x01; reply[2] = StartupState;
+            }
         }
         else if (featureIndex == Index[0x4540] && (G213 || G413 || PerKey)) reply[0] = 0x0D;
         else if (featureIndex == Index[0x8080] && PerKey)
@@ -250,6 +257,16 @@ class FakeG510 : Hidpp
     public bool GameMode;
 
     public FakeG510() : base(false) { }
+
+    // A G19 with the feature reports G19Control read on one (docs/G19.md): M1 lit in 05, the colour in 07.
+    public static FakeG510 G19()
+    {
+        var keyboard = new FakeG510();
+        keyboard.Features.Clear();
+        keyboard.Features[0x05] = new byte[] { 0x05, 0x80 };
+        keyboard.Features[0x07] = new byte[] { 0x07, 0xFF, 0x00, 0xFF };
+        return keyboard;
+    }
 
     public override void Dispose() { }
 
@@ -569,7 +586,35 @@ class FakeMouse : Hidpp
     public int Dpi = 1600, Stage = 2, Reloads, Rate = 1, ZoneCount = 2;
     public string Info = "0103010501081000ff0a04";
     public bool Wheel, Wide, HiddenLight;
+    // The original G502's 0x1300: its three LEDs' info replies, the software control and the logo's state as set last.
+    public bool Leds;
+    public byte LedControl;
+    public byte[] LogoState = FakeHidpp.Hex("02800000FF");
     public byte WheelMode;
+    // 0x8100 fn 2: 1 onboard, 2 host (run from the PC, as G HUB leaves it).
+    public byte Mode = 1;
+    // The startup effect and the demo at startup (StartupEffect): advertised in 0x8070's nvCapabilities, or with Rgb on a 0x8071
+    // at index 11 (the G203 LIGHTSYNC's lights are 0x8071, per lghub-linux); 1 on, 2 off, and the colours a set must send back as read.
+    // That 0x8071 has one cluster with g203-led's effects, in its order (Off, Static, Cycle, Wave, Breathe), and takes fn 5 and fn 1
+    // (Control, Cluster); with Strip, a 0x8081 at index 12 lists LEDs 1 to 3 and takes their colours (LedColors, Frames).
+    public bool LedStartup, Rgb, Strip;
+    public byte Control;
+    public byte[] Cluster;
+    public readonly Dictionary<int, int> LedColors = new Dictionary<int, int>();
+    public int Frames;
+    static readonly byte[] RgbEffects = { 0x00, 0x01, 0x03, 0x04, 0x0A };
+    public byte StartupState = 1, DemoState = 1;
+    public byte[] StartupColors = FakeHidpp.Hex("FF00000000FF");
+
+    byte[] PowerOn(int setting, byte[] parameters, bool set)
+    {
+        if (setting != StartupEffect.Effect && setting != StartupEffect.Demo) throw new HidppError(2, "HID++ error 0x02");
+        if (set && setting == StartupEffect.Effect) StartupState = parameters[0];
+        if (set && setting == StartupEffect.Demo) DemoState = parameters[0];
+        if (set && setting == StartupEffect.Effect && parameters.Length > 1) StartupColors = parameters.Skip(1).Take(6).ToArray();
+        return new[] { setting == StartupEffect.Effect ? StartupState : DemoState }
+            .Concat(setting == StartupEffect.Effect ? StartupColors : new byte[6]).ToArray();
+    }
     public readonly byte[][] Zones = { new byte[12], new byte[12] };
     public readonly Dictionary<int, byte[]> Sectors = new Dictionary<int, byte[]>();
     static readonly byte[] Ids = { 0x00, 0x01, 0x03, 0x0A };
@@ -633,15 +678,35 @@ class FakeMouse : Hidpp
         return mouse;
     }
 
+    // A profile turned off in the directory, which a G Pro Wireless refuses to run.
+    bool Off(int sector)
+    {
+        var directory = Sectors.ContainsKey(0x0000) ? Sectors[0x0000] : new byte[0];
+        for (int i = 0; 4 * i + 3 < directory.Length && directory[4 * i] != 0xFF; i++)
+            if ((directory[4 * i] << 8 | directory[4 * i + 1]) == sector) return directory[4 * i + 2] == 0;
+        return false;
+    }
+
     public static FakeMouse For(FoundDevice found)
     {
         return found.Models.Contains("C08B") ? Hero()
+            : found.IsOriginalG502 ? ProteusCore()
             : found.WirelessId == 0x407F ? G502()
             : found.WirelessId == 0x4074 ? G305()
+            : found.WirelessId == 0x4079 ? ProWireless()
             : found.WirelessId == 0x4093 ? Superlight()
             : found.WirelessId == 0x4099 ? G502XPlus()
+            : found.Models.Contains("C084") ? G203()
+            : found.Models.Contains("C092") ? G203Lightsync()
             : new FakeMouse();
     }
+
+    // The G203s, for their power-on settings (docs/startup-effect.md): the first one (C084) with its light on 0x8070, the LIGHTSYNC
+    // (C092) with its lights on 0x8071 only (lghub-linux), each advertising the startup effect and the demo at startup. Neither has been
+    // read: the rest is the default fake's.
+    public static FakeMouse G203() { return new FakeMouse { ZoneCount = 1, LedStartup = true }; }
+
+    public static FakeMouse G203Lightsync() { return new FakeMouse { ZoneCount = 0, Rgb = true, Strip = true }; }
 
     // A G502 X PLUS: profile format 5 with the G502 X LIGHTSPEED's counts, stages and factory bindings (docs/G502X.md), a write
     // counter at 0x12 and lights on 0x8071 only, so no 0x8070 zones (Solaar's G502 X PLUS 4099 report).
@@ -670,6 +735,35 @@ class FakeMouse : Hidpp
     {
         var mouse = new FakeMouse(true) { ZoneCount = 1, Info = "0103010101060600ff0a02", Dpi = 800, Stage = 1 };
         mouse.Sectors[0x0101] = FakeHidpp.Hex("010100900120034006800C0000FFFFFFFF00FFFFFFFFFFFFFFFFFFFFFFFFFFFF800100018001000280010004800100088001001090050000FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF0000000000001F400000000000000000001F40000000FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF");
+        return mouse;
+    }
+
+    // A G Pro Wireless as G HUB left it: five profiles in the directory, only the first on, 2 to 5 G HUB's defaults. The 0x8100 fn 0
+    // reply, the directory, the profiles and the factory profile are from docs/reports/gprowireless-4079.txt.
+    public static FakeMouse ProWireless()
+    {
+        var mouse = new FakeMouse { Info = "0103010501081000FF0A04", Dpi = 2000, Stage = 2 };
+        mouse.Sectors[0x0000] = FakeHidpp.Hex("000101FF000200FF000300FF000400FF000500FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF4037");
+        mouse.Sectors[0x0001] = FakeHidpp.Hex("01020090012003D007800C0019FFFFFFFF00FFFFFFFFFFFFFFFFFFFFFFFFFFFF8001000180010002800100048001000880010010900500008001000880010010FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF440065006600610075006C00740000000000000000000000000000000000000000000000000000000000000000000000017F7F7F00000000000000017F7F7F00000000000000FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF30BA");
+        for (int sector = 2; sector <= 5; sector++)
+            mouse.Sectors[sector] = FakeHidpp.Hex("010100900120034006800C0019FFFFFFFF000100FFFFFFFFFFFFFFFFFFFFFFFF8001000180010002800100048001000880010010900500008001000880010010FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF8001000180010002800100048001000880010010900500008001000880010010FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF0300000000001F400000000300000000001F40000000FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFAE6E");
+        mouse.Sectors[0x0101] = FakeHidpp.Hex("010100900120034006800C0019FFFFFFFF00FFFFFFFFFFFFFFFFFFFFFFFFFFFF8001000180010002800100048001000880010010900500008001000880010010FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF0300000000001F400000000300000000001F40000000FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF");
+        return mouse;
+    }
+
+    // The original G502 (Proteus Core, C07D), wired: profile format 1, three profiles of 256 bytes, 11 buttons and no 0x8070 (its
+    // lights are 0x1300). The 0x8100 fn 0 reply, the directory, the three profiles and their factory copies are from
+    // docs/reports/g502-c07d.txt.
+    public static FakeMouse ProteusCore()
+    {
+        var mouse = new FakeMouse { Info = "01010103030B1001000A01", ZoneCount = 0, Dpi = 2400, Stage = 1, Leds = true };
+        mouse.Sectors[0x0000] = FakeHidpp.Hex("000101000002010000030100FFFF0000FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFDA84");
+        mouse.Sectors[0x0001] = FakeHidpp.Hex("010100B0046009800C00190000FFFFFFFF00FFFFFFFFFFFFFFFFFFFFFFFFFFFF80010001800100028001000480010008800100109007FFFF9004FFFF9003FFFF900AFFFF9002FFFF9001FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF80010001800100028001000480010008800100109007FFFF9004FFFF9003FFFF900AFFFF9002FFFF9001FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF500072006F00660069006C00200031000000000000000000000000000000000000000000000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFC775");
+        mouse.Sectors[0x0002] = FakeHidpp.Hex("01020090012003400660090000FFFFFFFF00FFFFFFFFFFFFFFFFFFFFFFFFFFFF80010001800100028001000480010008800100109007FFFF9004FFFF9003FFFF900AFFFF9002FFFF9001FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF80010001800100028001000480010008800100109007FFFF9004FFFF9003FFFF900AFFFF9002FFFF9001FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF500072006F00660069006C00200032000000000000000000000000000000000000000000000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFD6F");
+        mouse.Sectors[0x0003] = FakeHidpp.Hex("010000EE1B60220A288E2B0000FFFFFFFF000400FFFFFFFFFFFFFFFFFFFFFFFF8001000180010002800100048001000880010010900BFFFF8002010680020119900AFFFF9002FFFF9001FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF8001000180010002800201178002013D80020317FFFFFFFF8002011B8002011D800201278002012B8002032BFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF500072006F00660069006C00200033000000000000000000000000000000000000000000000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF5E7E");
+        mouse.Sectors[0x0101] = FakeHidpp.Hex("010100B0046009800C00190000FFFFFFFF00FFFFFFFFFFFFFFFFFFFFFFFFFFFF80010001800100028001000480010008800100109007FFFF9004FFFF9003FFFF900AFFFF9002FFFF9001FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF");
+        mouse.Sectors[0x0102] = FakeHidpp.Hex("01020090012003400660090000FFFFFFFF00FFFFFFFFFFFFFFFFFFFFFFFFFFFF80010001800100028001000480010008800100109007FFFF9004FFFF9003FFFF900AFFFF9002FFFF9001FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF");
+        mouse.Sectors[0x0103] = FakeHidpp.Hex("02000060090000000000000000FFFFFFFF00FFFFFFFFFFFFFFFFFFFFFFFFFFFF8001000180010002800100048001000880010010900BFFFF8002010680020119900AFFFF9002FFFF9001FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF8001000180010002800201178002013D80020317FFFFFFFF8002011B8002011D800201278002012B8002032BFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF");
         return mouse;
     }
 
@@ -722,7 +816,8 @@ class FakeMouse : Hidpp
             case 0:
                 int id = readUInt16(0);
                 reply[0] = (byte)(id == 0x2201 ? 1 : id == 0x8060 ? 2 : id == 0x8070 ? 3 : id == 0x8100 ? 4
-                    : id == 0x2121 && Wheel ? 5 : id == 0x1D4B ? 9 : 0);
+                    : id == 0x2121 && Wheel ? 5 : id == 0x1D4B ? 9 : id == 0x1300 && Leds ? 10 : id == 0x8071 && Rgb ? 11
+                    : id == 0x8081 && Strip ? 12 : 0);
                 if (Wide) reply[0] = (byte)(id == 0x2202 ? 6 : id == 0x8061 ? 7 : id == 0x8100 ? 4 : 0);
                 if (HiddenLight && id == 0x8070) reply[1] = 0x60;
                 break;
@@ -746,6 +841,22 @@ class FakeMouse : Hidpp
                 if (fn == 2) reply[0] = (byte)(parameters[0] == 1 ? Rate : 0);
                 if (fn == 3) throw new HidppError(5, "HID++ error 0x05");
                 break;
+            case 10:
+                if (fn == 0) reply[0] = 3;
+                if (fn == 1)
+                {
+                    if (parameters[0] > 2) throw new HidppError(2, "HID++ error 0x02");
+                    FakeHidpp.Hex(new[] { "000203000307", "010303000300", "020401008000" }[parameters[0]]).CopyTo(reply, 0);
+                }
+                if (fn == 2) reply[0] = LedControl;
+                if (fn == 3) LedControl = parameters[0];
+                if (fn == 5)
+                {
+                    if (LedControl != 1 || parameters[0] != 2 || parameters[1] != 0 || parameters[2] != 0x80)
+                        throw new HidppError(2, "HID++ error 0x02");
+                    LogoState = parameters.Take(7).ToArray();
+                }
+                break;
             case 1:
                 if (fn == 1) FakeHidpp.Hex("000064e0326400").CopyTo(reply, 0);
                 if (fn == 2) { reply[1] = (byte)(Dpi >> 8); reply[2] = (byte)Dpi; reply[3] = 0x03; reply[4] = 0x20; }
@@ -756,8 +867,43 @@ class FakeMouse : Hidpp
                 if (fn == 1) reply[0] = (byte)Rate;
                 if (fn == 2) throw new HidppError(5, "HID++ error 0x05");
                 break;
+            case 11:
+                if (fn == 0 && parameters[0] == 0xFF) FakeHidpp.Hex("FF000100050002").CopyTo(reply, 0);
+                else if (fn == 0)
+                {
+                    if (parameters[0] > 0 || (parameters[1] != 0xFF && parameters[1] >= RgbEffects.Length))
+                        throw new HidppError(2, "HID++ error 0x02");
+                    reply[0] = parameters[0]; reply[1] = parameters[1];
+                    if (parameters[1] == 0xFF) { reply[3] = 0x01; reply[4] = (byte)RgbEffects.Length; }
+                    else reply[3] = RgbEffects[parameters[1]];
+                }
+                if (fn == 1)
+                {
+                    if (Control == 0) throw new HidppError(5, "HID++ error 0x05");
+                    Cluster = parameters.Take(13).ToArray();
+                }
+                if (fn == 5) Control = parameters[1];
+                if (fn == 3)
+                {
+                    var answer = PowerOn(readUInt16(1), parameters.Skip(3).ToArray(), parameters[0] == 1);
+                    new byte[] { parameters[0], parameters[1], parameters[2] }.Concat(answer).ToArray().CopyTo(reply, 0);
+                }
+                break;
+            case 12:
+                if (fn == 0) reply[2] = (byte)(parameters[1] == 0 ? 0x0E : 0x00);
+                if (fn == 1)
+                    for (int entry = 0; entry + 3 < 16; entry += 4)
+                        LedColors[parameters[entry]] = parameters[entry + 1] << 16 | parameters[entry + 2] << 8 | parameters[entry + 3];
+                if (fn == 7) Frames++;
+                break;
             case 3:
-                if (fn == 0) reply[0] = (byte)ZoneCount;
+                if (fn == 0) { reply[0] = (byte)ZoneCount; reply[2] = (byte)(LedStartup ? 0x05 : 0x00); }
+                if (fn == 4 || fn == 5)
+                {
+                    if (!LedStartup) throw new HidppError(7, "HID++ error 0x07");
+                    var answer = PowerOn(readUInt16(0), parameters.Skip(2).Take(1).ToArray(), fn == 5);
+                    reply[0] = parameters[0]; reply[1] = parameters[1]; reply[2] = answer[0];
+                }
                 if (fn == 1) { reply[0] = parameters[0]; reply[2] = (byte)(parameters[0] + 1); reply[3] = 4; }
                 if (fn == 2)
                 {
@@ -768,9 +914,11 @@ class FakeMouse : Hidpp
                 break;
             case 4:
                 if (fn == 0) FakeHidpp.Hex(Info).CopyTo(reply, 0);
-                if (fn == 2) reply[0] = 1;
+                if (fn == 1) Mode = parameters[0];
+                if (fn == 2) reply[0] = Mode;
                 if (fn == 3)
                 {
+                    if (Off(readUInt16(0))) throw new HidppError(2, "HID++ error 0x02");
                     var prof = Sectors[readUInt16(0)];
                     current = readUInt16(0);
                     Reloads++;
@@ -969,16 +1117,35 @@ class FakeOther : Hidpp
     static readonly Dictionary<int, byte> Index = new Dictionary<int, byte>
     {
         { 0x8040, 2 }, { 0x2201, 3 }, { 0x2110, 4 }, { 0x2121, 5 }, { 0x2150, 6 }, { 0x1982, 7 }, { 0x1814, 8 }, { 0x1815, 9 }, { 0x4540, 10 }, { 0x40A3, 11 },
-        { 0x4521, 12 }, { 0x1B04, 13 }
+        { 0x4521, 12 }, { 0x1B04, 13 }, { 0x4600, 14 }, { 0x4531, 15 }, { 0x6501, 16 }, { 0x1C00, 17 }
     };
-    // 0x1B04: five of the MX Mechanical Mini's controls (docs/mx-key-bindings.md), as Logi Options+ left them: F1 (Easy-Switch, not
-    // divertable), F4, F5, Vol- and Page Up, with F4, Vol- and Page Up diverted.
-    static readonly int[] ControlIds = { 0x00D1, 0x00E2, 0x00E3, 0x00E8, 0x011A };
-    static readonly byte[] ControlFlags = { 0x0A, 0x3A, 0x3A, 0x34, 0x30 };
-    public readonly byte[] Reporting = { 0x00, 0x01, 0x00, 0x01, 0x01 };
+    // 0x1B04's fn 1 rows: five of the MX Mechanical Mini's controls (docs/mx-key-bindings.md), as Logi Options+ left them: F1
+    // (Easy-Switch, not divertable), F4, F5, Vol- and Page Up, with F4, Vol- and Page Up diverted. Remaps holds what fn 3 remapped
+    // each to (0: itself).
+    byte[][] Controls = new[] { 0x00D1, 0x00E2, 0x00E3, 0x00E8, 0x011A }
+        .Zip(new byte[] { 0x0A, 0x3A, 0x3A, 0x34, 0x30 }, (id, flags) => new byte[] { (byte)(id >> 8), (byte)id, 0, 0, flags, 0, 0, 0, 0x04 })
+        .ToArray();
+    public byte[] Reporting = { 0x00, 0x01, 0x00, 0x01, 0x01 };
+    public int[] Remaps = new int[5];
+    // 0x6501: natural scrolling (gesture 45, on) and the thumb wheel (gesture 46, on, divertable), as Solaar's dump of an MX Master
+    // lists them; a bit each in fn 1 (on) and fn 3 (diverted).
+    public byte Gestures = 0x03, DivertedGestures;
+    public byte WheelMode = 2;
+    // 0x1982 fn 2 b0, the backlight's levels.
+    public byte Levels = 8;
+    // 0x1C00: a key each, with what fn 3 reads for it from b3: action, code (2 bytes), modifiers, status (bit 0: changed).
+    public int[] PersistentKeys = new int[0];
+    public byte[][] Persistent = new byte[0][];
+    byte[][] persistentDefaults = new byte[0][];
     static readonly string[] Names = { "Desk PC", "MacBook" };
     public int Bright = 100, Dpi = 1000, Shift = 10, Wheel, ThumbInvert, Level = 3, Host, Effect, MediaKeys = 1, DisabledKeys;
+    // The Craft's crown, reporting natively (2: diverted to software, as Logi Options+ leaves it) with its ratchet on; and its layout
+    // for each computer (0x4531: Windows, macOS, iOS, as in Solaar issue #1644).
+    public byte CrownReporting = 1, CrownRatchet = 2;
+    public readonly byte[] Platforms = { 0, 0, 0 };
     public bool RefuseDpi;
+    // Out of reach (switched to another computer, off): every call times out, as a real device's would.
+    public bool Away;
     // An MX Keys S's 0x1982 fn 0, from its report: manual, level 3, fading after 30 s, 30 s and 300 s.
     public byte[] Backlight = { 0x01, 0x1D, 0x3D, 0x03, 0x00, 0x03, 0x06, 0x00, 0x06, 0x00, 0x3C, 0x00, 0x00, 0x00, 0x00, 0x00 };
 
@@ -987,6 +1154,53 @@ class FakeOther : Hidpp
 
     public FakeOther() : base(false) { }
 
+    // The MX Master's eight controls and how they report, from its report (docs/reports/mxmaster-4069.txt): Logi Options+ left Back,
+    // Forward, the gesture button (raw XY too) and the wheel mode button diverted.
+    public static FakeOther MxMaster()
+    {
+        var device = new FakeOther();
+        device.Controls = new[]
+        {
+            "005000380100010100", "005100390100010100", "0052003A3100030701", "0053003C3100020301",
+            "0056003E3100020301", "00C300A93100030701", "00C4009D3100030701", "00D700B4A000040003"
+        }.Select(FakeHidpp.Hex).ToArray();
+        device.Reporting = new byte[] { 0x00, 0x00, 0x00, 0x01, 0x01, 0x11, 0x01, 0x00 };
+        device.Remaps = new int[8];
+        return device;
+    }
+
+    // The Craft (docs/reports/craft-4066.txt): its 24 controls and how they report, Logi Options+ having diverted all 17 keys but the
+    // backlight's two; its backlight only on and off; and 0x1C00's 17 keys, in 0x1B04's order (Solaar's dump of a Craft lists the same).
+    // What fn 3 reads for a key no one changed isn't in a report: these are what Logi Options+ shows the keys doing on Windows.
+    public static FakeOther Craft()
+    {
+        var device = new FakeOther();
+        device.Controls = new[]
+        {
+            "00D100AE6400000000", "00D200AF6400000000", "00D300B06400000000", "00C700A37A01000000", "00C800A47A02000000",
+            "00E000BF7A03000000", "00E100C07A04000000", "006E00437A05000000", "00E200C17A06000000", "00E300C27A07000000",
+            "00E400067A08000000", "00E500047A09000000", "00E600057A0A000000", "00E700037A0B000000", "00E800027A0C000000",
+            "00E900017400000000", "000A000A7400000000", "00BF009B7400000000", "00EA00C37400000000", "006F00447400000000",
+            "00EC00B86400000000", "00EB00B66400000000", "00DE00620200000000", "003400620400000000"
+        }.Select(FakeHidpp.Hex).ToArray();
+        device.Reporting = Enumerable.Range(0, 24).Select(index => (byte)(index >= 3 && index < 20 && index != 8 && index != 9 ? 1 : 0)).ToArray();
+        device.Remaps = new int[24];
+        device.Backlight = new byte[] { 0x01, 0x01, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+        device.Levels = 16;
+        device.Level = 9;
+        device.PersistentKeys = new[] { 0xC7, 0xC8, 0xE0, 0xE1, 0x6E, 0xE2, 0xE3, 0xE4, 0xE5, 0xE6, 0xE7, 0xE8, 0xE9, 0x0A, 0xBF, 0xEA, 0x6F };
+        // Brightness, Task View (Win+Tab), Action Center (Win+A), Show desktop (Win+D), the backlight (the keyboard's own), the media
+        // keys, Calculator, Print Screen, the context menu key, Lock (Win+L).
+        device.persistentDefaults = new[]
+        {
+            "0700700000", "07006F0000", "01002B0800", "0100040800", "0100070800", "0800010000", "0800020000", "0700B60000",
+            "0700CD0000", "0700B50000", "0700E20000", "0700EA0000", "0700E90000", "0701920000", "0100460000", "0100650000",
+            "01000F0800"
+        }.Select(FakeHidpp.Hex).ToArray();
+        device.Persistent = device.persistentDefaults.Select(action => (byte[])action.Clone()).ToArray();
+        return device;
+    }
+
     // The MX Mechanical Mini's 0x1982 on firmware 72.00 (v2), from its first report: on, and neither automatic nor set by
     // software in what it supports.
     public static readonly byte[] FirstMiniBacklight = { 0x01, 0x05, 0x05, 0x7F, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
@@ -994,6 +1208,7 @@ class FakeOther : Hidpp
     // The MX Mechanical Mini on firmware 72.03 (v3), from its report: manual, level 7, the seven effects, fading after 10 min.
     public static FakeOther For(FoundDevice found)
     {
+        if (OtherDevice.Picture(found) == "craft.json") return Craft();
         var device = new FakeOther();
         if (OtherDevice.Picture(found) != "mx-mechanical-mini.json") return device;
         device.Backlight = new byte[] { 0x01, 0x1D, 0x3D, 0x7F, 0x00, 0x07, 0x78, 0x00, 0x78, 0x00, 0x78, 0x00, 0, 0, 0, 0 };
@@ -1011,6 +1226,7 @@ class FakeOther : Hidpp
     protected override byte[] Send(byte featureIndex, int fn, byte[] parameters)
     {
         Latency.Pause();
+        if (Away) throw new TimeoutException("No answer from the device");
         var reply = new byte[16];
         if (featureIndex == 0)
         {
@@ -1031,8 +1247,16 @@ class FakeOther : Hidpp
                 if (fn == 3) Dpi = parameters[1] << 8 | parameters[2];
                 break;
             case 0x2110:
+                if (fn == 1 && parameters[0] != 0) WheelMode = parameters[0];
                 if (fn == 1 && parameters[1] != 0) Shift = parameters[1];
-                reply[0] = 2; reply[1] = (byte)Shift; reply[2] = 10;
+                reply[0] = WheelMode; reply[1] = (byte)Shift; reply[2] = 10;
+                break;
+            case 0x6501:
+                if (fn == 0 && parameters[1] == 0) { reply[0] = 0xA1; reply[1] = 45; reply[2] = 0xA3; reply[3] = 46; reply[4] = 0x01; }
+                if (fn == 2) Gestures = (byte)(Gestures & ~parameters[2] | parameters[3] & parameters[2]);
+                if (fn == 4) DivertedGestures = (byte)(DivertedGestures & ~parameters[2] | parameters[3] & parameters[2]);
+                if (fn == 1 || fn == 2) reply[0] = Gestures;
+                if (fn == 3 || fn == 4) reply[0] = DivertedGestures;
                 break;
             case 0x2121:
                 if (fn == 0) { reply[0] = 15; reply[1] = 0x0C; reply[2] = 24; reply[3] = 26; }
@@ -1054,7 +1278,7 @@ class FakeOther : Hidpp
                 }
                 if (fn == 2)
                 {
-                    reply[0] = 8; reply[1] = (byte)Level;
+                    reply[0] = Levels; reply[1] = (byte)Level;
                     reply[2] = (byte)((Backlight[0] & 1) == 0 ? 0 : (Backlight[1] >> 3 & 3) == 1 ? 2 : 5);
                     reply[3] = (byte)Effect;
                 }
@@ -1071,16 +1295,45 @@ class FakeOther : Hidpp
                 break;
             case 0x1B04:
                 {
-                    if (fn == 0) { reply[0] = (byte)ControlIds.Length; break; }
-                    int control = fn == 1 ? parameters[0] : Array.IndexOf(ControlIds, parameters[0] << 8 | parameters[1]);
-                    reply[0] = (byte)(ControlIds[control] >> 8);
-                    reply[1] = (byte)ControlIds[control];
-                    if (fn == 1) { reply[4] = ControlFlags[control]; reply[8] = 0x04; }
+                    if (fn == 0) { reply[0] = (byte)Controls.Length; break; }
+                    int control = fn == 1 ? parameters[0]
+                        : Array.FindIndex(Controls, row => row[0] == parameters[0] && row[1] == parameters[1]);
+                    if (fn == 1) { Array.Copy(Controls[control], reply, Controls[control].Length); break; }
+                    reply[0] = Controls[control][0];
+                    reply[1] = Controls[control][1];
+                    if (fn == 3 && (parameters[3] != 0 || parameters[4] != 0))
+                        Remaps[control] = parameters[3] << 8 | parameters[4];
                     // fn 3: each flag (bits 0, 2, 4, 6) changes only with its valid bit, one above.
                     if (fn == 3)
                         for (int flag = 1; flag < 0x100; flag <<= 2)
                             if ((parameters[2] & flag << 1) != 0) Reporting[control] = (byte)(Reporting[control] & ~flag | parameters[2] & flag);
-                    if (fn == 2 || fn == 3) { reply[2] = Reporting[control]; reply[3] = reply[0]; reply[4] = reply[1]; }
+                    int remap = Remaps[control] != 0 ? Remaps[control] : reply[0] << 8 | reply[1];
+                    if (fn == 2 || fn == 3) { reply[2] = Reporting[control]; reply[3] = (byte)(remap >> 8); reply[4] = (byte)remap; }
+                    break;
+                }
+            case 0x4600:
+                if (fn == 2 && parameters[0] != 0) CrownReporting = parameters[0];
+                if (fn == 2 && parameters[1] != 0) CrownRatchet = parameters[1];
+                if (fn == 0) { reply[0] = 0x07; reply[1] = 0x0F; reply[3] = 24; reply[5] = 24; }
+                if (fn == 1) { reply[0] = CrownReporting; reply[1] = CrownRatchet; reply[2] = 0x40; }
+                break;
+            case 0x4531:
+                if (fn == 0) { reply[0] = 0x03; reply[2] = 3; reply[3] = 3; reply[4] = 3; reply[5] = (byte)Host; reply[6] = Platforms[Host]; }
+                if (fn == 1) { reply[0] = parameters[0]; reply[1] = parameters[0]; reply[2] = new byte[] { 0x01, 0x20, 0x40 }[parameters[0]]; }
+                if (fn == 3) Platforms[parameters[0]] = parameters[1];
+                if (fn == 2 || fn == 3) { reply[0] = parameters[0]; reply[2] = Platforms[parameters[0]]; reply[3] = 3; }
+                break;
+            case 0x1C00:
+                {
+                    // fn 0: keys and consumer codes (0x0041), as Solaar's settings take the Craft's.
+                    if (fn == 0) { reply[1] = 0x41; break; }
+                    if (fn == 1) { reply[0] = (byte)PersistentKeys.Length; reply[1] = 3; break; }
+                    if (fn == 2) { reply[1] = (byte)PersistentKeys[parameters[0]]; break; }
+                    int key = Array.IndexOf(PersistentKeys, parameters[0] << 8 | parameters[1]);
+                    if (key < 0) throw new HidppError(2, "invalid argument");
+                    if (fn == 4) Persistent[key] = new[] { parameters[3], parameters[4], parameters[5], parameters[6], (byte)1 };
+                    if (fn == 5) Persistent[key] = (byte[])persistentDefaults[key].Clone();
+                    if (fn == 3) { reply[0] = parameters[0]; reply[1] = parameters[1]; reply[2] = parameters[2]; Array.Copy(Persistent[key], 0, reply, 3, 5); }
                     break;
                 }
             case 0x4521:
@@ -1104,5 +1357,148 @@ class FakeOther : Hidpp
                 break;
         }
         return reply;
+    }
+}
+
+// The devices --demo finds in place of a scan; DeviceTable gives each its simulated device from this file.
+static class DemoDevices
+{
+    // --few: a keyboard, a mouse, a headset and a light, for the site's and README's screenshots.
+    public static bool Few;
+    static readonly string[] FewKeys = { "demo|keyboard", "demo|mouse", "demo|headset", "demo|litra" };
+
+    public static List<FoundDevice> Scan()
+    {
+        Thread.Sleep(400);
+        var all = new List<FoundDevice>
+        {
+            new FoundDevice { Key = "demo|keyboard", Name = "G515 LIGHTSPEED TKL", Kind = "keyboard",
+                Link = "LIGHTSPEED", WirelessId = 0x40B4, Battery = 82, Firmware = "MPK 25.02, build 0016",
+                Features = new[] { 0x0001, 0x0003, 0x0005, 0x1004, 0x1B10, 0x4523, 0x4540, 0x8040, 0x8071, 0x8081, 0x8101 } },
+            new FoundDevice { Key = "demo|g915full", Name = "G915 LIGHTSPEED Wireless RGB Mechanical Gaming Keyboard", Kind = "keyboard",
+                Link = "LIGHTSPEED", Index = 2, WirelessId = 0x407C, Battery = 46, BatteryFromVoltage = true, Millivolts = 3780,
+                Firmware = "MPK 12.01, build 0019",
+                Features = new[] { 0x0001, 0x0003, 0x0005, 0x1001, 0x4522, 0x8040, 0x8071, 0x8081, 0x8100 } },
+            new FoundDevice { Key = "demo|g915", Name = "G915 TKL LIGHTSPEED Wireless RGB Mechanical Gaming Keyboard", Kind = "keyboard",
+                Link = "LIGHTSPEED", Index = 1, WirelessId = 0x408E, Battery = 70, BatteryFromVoltage = true, Millivolts = 3923,
+                Firmware = "MPK 14.01, build 0021",
+                Features = new[] { 0x0001, 0x0003, 0x0005, 0x1001, 0x4522, 0x8040, 0x8071, 0x8081, 0x8100 } },
+            new FoundDevice { Key = "demo|g915x", Name = "G915 X LIGHTSPEED", Kind = "keyboard",
+                Link = "LIGHTSPEED", Index = 2, WirelessId = 0x40B5, Battery = 68, Firmware = "MPK 27.00, build 0012",
+                Features = new[] { 0x0001, 0x0003, 0x0005, 0x1004, 0x4540, 0x8040, 0x8071, 0x8081, 0x8101 } },
+            new FoundDevice { Key = "demo|g915xtkl", Name = "G915 X LIGHTSPEED TKL", Kind = "keyboard",
+                Link = "LIGHTSPEED", Index = 3, WirelessId = 0x40B6, Battery = 91, Firmware = "MPK 27.00, build 0012",
+                Features = new[] { 0x0001, 0x0003, 0x0005, 0x1004, 0x4540, 0x8040, 0x8071, 0x8081, 0x8101 } },
+            new FoundDevice { Key = "demo|g815", Name = "G815 RGB MECHANICAL GAMING KEYBOARD", Kind = "keyboard",
+                Link = "USB", Index = 0xFF, Firmware = "U1 31.02, build 0018",
+                Features = new[] { 0x0001, 0x0003, 0x0005, 0x4522, 0x4540, 0x8040, 0x8071, 0x8081, 0x8100 } },
+            new FoundDevice { Key = "demo|g512x", Name = "G512 X 75", Kind = "keyboard",
+                Link = "USB", Index = 0xFF, Firmware = "U1 81.05, build 0020",
+                Features = new[] { 0x0001, 0x0003, 0x0005, 0x1B10, 0x4523, 0x4540, 0x8040, 0x8071, 0x8081, 0x8101 } },
+            new FoundDevice { Key = "demo|prox60", Name = "PRO X 60", Kind = "keyboard",
+                Link = "LIGHTSPEED", Index = 5, WirelessId = 0x40C1, Battery = 77, Firmware = "MPK 21.01, build 0012",
+                Features = new[] { 0x0001, 0x0003, 0x0005, 0x1004, 0x4540, 0x8040, 0x8071, 0x8081, 0x8101 } },
+            new FoundDevice { Key = "demo|g512", Name = "G512 RGB MECHANICAL GAMING KEYBOARD", Kind = "keyboard",
+                Link = "USB", Index = 0xFF, Firmware = "U1 38.03, build 0015",
+                Features = new[] { 0x0001, 0x0003, 0x4522, 0x0005, 0x4540, 0x8060, 0x8080, 0x8070 } },
+            new FoundDevice { Key = "demo|g413", Name = "G413 Silver Mechanical Gaming Keyboard", Kind = "keyboard",
+                Link = "USB", Index = 0xFF, Firmware = "U1 14.00, build 0008",
+                Features = new[] { 0x0001, 0x0003, 0x4522, 0x0005, 0x4540, 0x8060, 0x8070, 0x40A2 } },
+            new FoundDevice { Key = "demo|g213", Name = "Gaming Keyboard G213", Kind = "keyboard",
+                Link = "USB", Index = 0xFF, Firmware = "U1 12.01, build 0007",
+                Features = new[] { 0x0001, 0x0003, 0x4522, 0x0005, 0x4540, 0x8060, 0x8070 } },
+            new FoundDevice { Key = "demo|g513", Name = "G513 Carbon RGB Mechanical Gaming Keyboard", Kind = "keyboard",
+                Link = "USB", Index = 0xFF, Firmware = "U1 38.03, build 0015",
+                Features = new[] { 0x0001, 0x0003, 0x4522, 0x0005, 0x4540, 0x8060, 0x8080, 0x8070 } },
+            // Zone keyboards without a key picture yet.
+            new FoundDevice { Key = "demo|gprokeyboard", Name = "G PRO RGB Mechanical Gaming Keyboard", Kind = "keyboard",
+                Link = "USB", Index = 0xFF, Firmware = "U1 36.02, build 0011",
+                Features = new[] { 0x0001, 0x0003, 0x4522, 0x0005, 0x4540, 0x8060, 0x8080, 0x8070 } },
+            new FoundDevice { Key = "demo|g810", Name = "G810 Orion Spectrum", Kind = "keyboard",
+                Link = "USB", Index = 0xFF, Firmware = "U1 35.04, build 0012",
+                Features = new[] { 0x0001, 0x0003, 0x4522, 0x0005, 0x4540, 0x8060, 0x8080, 0x8070 } },
+            new FoundDevice { Key = "demo|g910", Name = "G910 Orion Spectrum", Kind = "keyboard",
+                Link = "USB", Index = 0xFF, Firmware = "U1 34.01, build 0009",
+                Features = new[] { 0x0001, 0x0003, 0x4522, 0x0005, 0x4540, 0x8060, 0x8080, 0x8070 } },
+            new FoundDevice { Key = "demo|g410", Name = "G410 Atlas Spectrum", Kind = "keyboard",
+                Link = "USB", Index = 0xFF, Firmware = "U1 33.00, build 0008",
+                Features = new[] { 0x0001, 0x0003, 0x4522, 0x0005, 0x4540, 0x8060, 0x8080, 0x8070 } },
+            new FoundDevice { Key = "demo|g510", Name = "G510s Gaming Keyboard", Kind = "keyboard",
+                Link = "USB", Index = 0xFF, PlainHid = true, HasVendorCollection = true, Path = @"\\?\hid#vid_046d&pid_c22d&mi_01&col02" },
+            new FoundDevice { Key = "demo|g19", Name = "G19 Gaming Keyboard", Kind = "keyboard",
+                Link = "USB", Index = 0xFF, PlainHid = true, HasVendorCollection = true, Path = @"\\?\hid#vid_046d&pid_c229&mi_01&col02" },
+            new FoundDevice { Key = "demo|mouse", Name = "G Pro Wireless Gaming Mouse", Kind = "mouse",
+                Link = "LIGHTSPEED", Index = 1, WirelessId = 0x4079, Battery = 54, BatteryFromVoltage = true, Millivolts = 3824,
+                Firmware = "MPM 15.02, build 0017",
+                Features = new[] { 0x0001, 0x0003, 0x0005, 0x1001, 0x2201, 0x8060, 0x8070, 0x8100 } },
+            new FoundDevice { Key = "demo|superlight", Name = "PRO X Wireless", Kind = "mouse",
+                Link = "LIGHTSPEED", Index = 7, WirelessId = 0x4093, Battery = 71, Firmware = "MPM 25.01, build 0018",
+                Features = new[] { 0x0001, 0x0003, 0x0005, 0x1004, 0x2201, 0x8060, 0x8070, 0x8100 } },
+            new FoundDevice { Key = "demo|g502xplus", Name = "G502 X PLUS", Kind = "mouse",
+                Link = "LIGHTSPEED", Index = 3, WirelessId = 0x4099, Battery = 82, Firmware = "MPM 30.00, build 0014",
+                Features = new[] { 0x0001, 0x0003, 0x0005, 0x1004, 0x2121, 0x2201, 0x8060, 0x8071, 0x8081, 0x8100 } },
+            new FoundDevice { Key = "demo|superlight2", Name = "PRO X SUPERLIGHT 2", Kind = "mouse",
+                Link = "LIGHTSPEED", Index = 4, WirelessId = 0x40A9, Battery = 63, Firmware = "MPM 31.01, build 0018",
+                Features = new[] { 0x0001, 0x0003, 0x0005, 0x1004, 0x2202, 0x8061, 0x8100 } },
+            new FoundDevice { Key = "demo|dex", Name = "PRO X 2 DEX", Kind = "mouse",
+                Link = "LIGHTSPEED", Index = 6, WirelessId = 0x40B8, Battery = 88, Firmware = "MPM 33.00, build 0010",
+                Features = new[] { 0x0001, 0x0003, 0x0005, 0x1004, 0x2202, 0x8061, 0x8100 } },
+            new FoundDevice { Key = "demo|g203", Name = "G203 Prodigy Gaming Mouse", Kind = "mouse", Models = "USB C084",
+                Link = "USB", Index = 0xFF, Features = new[] { 0x0001, 0x0003, 0x0005, 0x2201, 0x8060, 0x8070, 0x8100 } },
+            new FoundDevice { Key = "demo|g203lightsync", Name = "G203 LIGHTSYNC Gaming Mouse", Kind = "mouse", Models = "USB C092",
+                Link = "USB", Index = 0xFF, Features = new[] { 0x0001, 0x0003, 0x0005, 0x2201, 0x8060, 0x8071, 0x8100 } },
+            new FoundDevice { Key = "demo|g502core", Name = "Tunable FPS Gaming Mouse G502", Kind = "mouse", Models = "USB C07D",
+                Link = "USB", Index = 0xFF, Firmware = "U 88.02, build 0017",
+                Features = new[] { 0x0001, 0x0003, 0x0005, 0x1300, 0x2201, 0x2230, 0x2240, 0x8060, 0x8100, 0x8110 } },
+            new FoundDevice { Key = "demo|g600", Name = "G600 Gaming Mouse", Kind = "mouse", Models = "USB C24A",
+                Link = "USB", Index = 0xFF, PlainHid = true, HasVendorCollection = true, Path = @"\\?\hid#vid_046d&pid_c24a&mi_01&col03" },
+            new FoundDevice { Key = "demo|g300", Name = "G300 Gaming Mouse", Kind = "mouse", Models = "USB C246",
+                Link = "USB", Index = 0xFF, PlainHid = true, HasVendorCollection = true, Path = @"\\?\hid#vid_046d&pid_c246&mi_01&col03" },
+            new FoundDevice { Key = "demo|g9x", Name = "G9x Laser Mouse", Kind = "mouse",
+                Link = "USB", Index = 0, Hidpp10 = true, Path = @"\\?\hid#vid_046d&pid_c066&mi_01&col04", Firmware = "58.02, build 0018" },
+            new FoundDevice { Key = "demo|g560", Name = "G560 Gaming Speaker", Kind = "device",
+                Link = "USB", Index = 0xFF, Firmware = "U1 22.03, build 0023",
+                Features = new[] { 0x0001, 0x0003, 0x0005, 0x8070, 0x8010, 0x8310, 0x8320, 0x8040, 0x8305 } },
+            new FoundDevice { Key = "demo|litra", Name = "Litra Beam LX", Kind = "light",
+                Link = "USB", Index = 0xFF, Firmware = "U1 03.02, build 0011",
+                Features = new[] { 0x0001, 0x0003, 0x0005, 0x1990, 0x8040, 0x8071, 0x8081 } },
+            new FoundDevice { Key = "demo|mxmaster", Name = "MX Master 3S", Kind = "mouse",
+                Link = "Bolt", Index = 2, WirelessId = 0xB034, Battery = 70, Firmware = "RBM 21.00, build 0013",
+                Features = new[] { 0x0001, 0x0003, 0x0005, 0x1004, 0x1814, 0x1815, 0x2110, 0x2121, 0x2150, 0x2201 } },
+            new FoundDevice { Key = "demo|mxkeys", Name = "MX Keys S", Kind = "keyboard",
+                Link = "Bolt", Index = 3, WirelessId = 0xB378, Battery = 55, Firmware = "RBK 74.00, build 0024",
+                Features = new[] { 0x0001, 0x0003, 0x0005, 0x1004, 0x1814, 0x1815, 0x1982, 0x40A3, 0x4521, 0x4540 } },
+            new FoundDevice { Key = "demo|mxmini", Name = "MX Mechanical Mini", Kind = "keyboard",
+                Link = "Bluetooth", Index = 0xFF, Battery = 50, Firmware = "RBK 72.03, build 0014",
+                Features = new[] { 0x0001, 0x0003, 0x0005, 0x1004, 0x1814, 0x1815, 0x1982, 0x40A3, 0x4521, 0x4540 } },
+            new FoundDevice { Key = "demo|craft", Name = "Craft Advanced Keyboard", Kind = "keyboard",
+                Link = "Unifying", Index = 1, WirelessId = 0x4066, Battery = 90, Firmware = "MPK 07.01, build 0015",
+                Features = new[] { 0x0001, 0x0003, 0x0005, 0x1000, 0x1814, 0x1815, 0x1982, 0x1B04, 0x1C00, 0x40A3, 0x4521, 0x4531, 0x4600 } },
+            new FoundDevice { Key = "demo|keypad", Name = "MX Creative Keypad", Kind = "device",
+                Link = "USB", Index = 0xFF, Firmware = "U1 66.00, build 0017",
+                Features = new[] { 0x0001, 0x0003, 0x0005, 0x1B04, 0x8040 } },
+            new FoundDevice { Key = "demo|g305", Name = "G305 Lightspeed Wireless Gaming Mouse", Kind = "mouse",
+                Link = "LIGHTSPEED", Index = 6, WirelessId = 0x4074, Battery = 90, Firmware = "RQM 68.02, build 0021",
+                Features = new[] { 0x0001, 0x0003, 0x0005, 0x1000, 0x1D4B, 0x2201, 0x8060, 0x8070, 0x8100 } },
+            new FoundDevice { Key = "demo|g502", Name = "G502 LIGHTSPEED Wireless Gaming Mouse", Kind = "mouse",
+                Link = "LIGHTSPEED", Index = 3, WirelessId = 0x407F, Battery = 88, BatteryFromVoltage = true, Millivolts = 4020,
+                Firmware = "MPM 16.01, build 0020",
+                Features = new[] { 0x0001, 0x0003, 0x0005, 0x1001, 0x2201, 0x8060, 0x8070, 0x8100 } },
+            new FoundDevice { Key = "demo|g9", Name = "G9 Laser Mouse", Kind = "mouse",
+                Link = "USB", Index = 0, Hidpp10 = true, Path = @"\\?\hid#vid_046d&pid_c048&mi_01&col04", Firmware = "31.01, build 0012" },
+            new FoundDevice { Key = "demo|g700s", Name = "G700s Gaming Mouse", Kind = "mouse",
+                Link = "Wireless", Index = 1, WirelessId = 0x102A, Hidpp10 = true, Path = @"\\?\hid#vid_046d&pid_c531&mi_01&col02",
+                Models = "Wireless 102A", Firmware = "79.02, build 0016" },
+            new FoundDevice { Key = "demo|g500s", Name = "G500s Laser Gaming Mouse", Kind = "mouse",
+                Link = "USB", Index = 0, Hidpp10 = true, Path = @"\\?\hid#vid_046d&pid_c24e&mi_01&col04", Firmware = "86.01, build 0003" },
+            new FoundDevice { Key = "demo|g502hero", Name = "G502 HERO Gaming Mouse", Kind = "mouse",
+                Link = "USB", Index = 0xFF, Models = "USB C08B", Firmware = "U1 69.00, build 0009",
+                Features = new[] { 0x0001, 0x0003, 0x0005, 0x2201, 0x8060, 0x8070, 0x8100 } },
+            new FoundDevice { Key = "demo|headset", Name = "PRO X Wireless Gaming Headset", Kind = "headset",
+                Link = "LIGHTSPEED", Index = 0xFF, Battery = 71, BatteryFromVoltage = true, Millivolts = 3926,
+                Firmware = "U1 12.01, build 0203",
+                Features = new[] { 0x0001, 0x0003, 0x0005, 0x8310, 0x8300, 0x1F20 } },
+        };
+        return Few ? all.Where(device => FewKeys.Contains(device.Key)).ToList() : all;
     }
 }

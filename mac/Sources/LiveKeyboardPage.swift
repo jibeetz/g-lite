@@ -27,6 +27,8 @@ final class LiveKeyboardPage: DevicePage {
     private var previewTimer: Timer?
     // The enabled onboard profiles' sectors (N for MN) and the one running; takenOver once the keyboard leaves its onboard profiles.
     private var slots: [Int] = [], running = 0, takenOver = false, checkingSlot = false, profilesFeature: UInt8 = 0
+    // G HUB or LGS running it in host mode (leaveHostMode), else nil; backOnboard once it was switched back, for the status line.
+    private var takenBy: [String]?, backOnboard = false
     // The G keys as edited, and as the running profile has them: they reach the keyboard on Save only. gKeysSector is the sector they
     // were read from, so Save never writes one slot's G keys into another.
     private var gKeys: [[UInt8]]?, storedGKeys: [[UInt8]]?, gKeysSector = 0, gKeyEdits = 0
@@ -61,7 +63,7 @@ final class LiveKeyboardPage: DevicePage {
     private var setupKey: String { "screen." + device.settingsKey }
     private lazy var screenBox: ScreenBox = {
         let box = ScreenBox(setup: ScreenSettings.fromText(Settings.get(setupKey)), brightness: false, battery: device.has(0x1004),
-                            lit: "the keys", pauseFor: "For the live effects and Screen", counts: picture.map { picture in { setup in setup.counts(KeyField.from(picture)) } }) { ScreenSettings.defaults() }
+                            pauseFor: "Live effects", counts: picture.map { picture in { setup in setup.counts(KeyField.from(picture)) } }) { ScreenSettings.defaults() }
         box.changed = { [weak self] setup in
             guard let self = self else { return }
             Settings.set(self.setupKey, setup.toText())
@@ -125,15 +127,15 @@ final class LiveKeyboardPage: DevicePage {
         partPicker.target = self; partPicker.action = #selector(partPicked)
         partPicker.setAccessibilityLabel("Part")
         picture?.bar = kind.bar
-        rows["zone"] = Rows.row("Per zone", "The keys and the light bar lit apart", perZone)
-        rows["part"] = Rows.row("Part", "Which one the settings below change", partPicker)
-        rows["effect"] = Rows.row("Effect", "What the lighting does", effect)
-        rows["color"] = Rows.row("Color", "The effect's color", color)
-        rows["direction"] = Rows.row("Direction", "Which way the effect moves", direction)
-        rows["level"] = Rows.row("Brightness", kind.bar != nil ? "The keys and the light bar together" : "How bright the keys are",
+        rows["zone"] = Rows.row("Per zone", "Keys and light bar apart", perZone)
+        rows["part"] = Rows.row("Part", "", partPicker)
+        rows["effect"] = Rows.row("Effect", "", effect)
+        rows["color"] = Rows.row("Color", "", color)
+        rows["direction"] = Rows.row("Direction", "", direction)
+        rows["level"] = Rows.row("Brightness", !kind.bar.isEmpty ? "Keys and light bar together" : "",
                                  Rows.slider(level, levelValue))
-        rows["speed"] = Rows.row("Speed", "How fast the effect moves", Rows.slider(speed, speedValue))
-        rows["intensity"] = Rows.row("Intensity", "How strong the effect is", Rows.slider(intensity, intensityValue))
+        rows["speed"] = Rows.row("Speed", "", Rows.slider(speed, speedValue))
+        rows["intensity"] = Rows.row("Intensity", "", Rows.slider(intensity, intensityValue))
         var lightRows: [NSView] = ["zone", "part", "effect"].map { rows[$0]! }
         lightRows += screenBox.rows
         lightRows += ["color", "direction", "level", "speed", "intensity"].map { rows[$0]! }
@@ -435,28 +437,41 @@ final class LiveKeyboardPage: DevicePage {
         checkingSlot = true
         queue.async {
             var now = 0, host = false
-            if let hidpp = try? self.connection(), let feature = try? hidpp.featureIndex(0x8100),
-               let reply = try? hidpp.callUnlogged(feature, 4) {
-                now = Int(reply[0]) << 8 | Int(reply[1])
-                if now == 0 { host = (try? hidpp.callUnlogged(feature, 2))?[0] != 1 }
+            var left: (switched: Bool, running: [String])?
+            if let hidpp = try? self.connection(), let feature = try? hidpp.featureIndex(0x8100) {
+                func readRunning() {
+                    guard let reply = try? hidpp.callUnlogged(feature, 4) else { return }
+                    now = Int(reply[0]) << 8 | Int(reply[1])
+                    host = now == 0 && (try? hidpp.callUnlogged(feature, 2))?[0] != 1
+                }
+                readRunning()
+                if host {
+                    left = self.leaveHostMode(hidpp)
+                    if left!.switched { readRunning() }
+                }
             }
-            DispatchQueue.main.async { self.slotRead(now, host) }
+            DispatchQueue.main.async { self.slotRead(now, host, left) }
         }
     }
 
-    private func slotRead(_ now: Int, _ host: Bool) {
+    private func slotRead(_ now: Int, _ host: Bool, _ left: (switched: Bool, running: [String])?) {
         checkingSlot = false
         if host && !takenOver {
-            Log.add(device.shortName, "found", "the keyboard left its onboard profiles")
+            let running = left?.running ?? []
+            Log.add(device.shortName, "found", "the keyboard left its onboard profiles"
+                    + (running.isEmpty ? "" : ", run by " + running.joined(separator: " and ")))
             takenOver = true
+            takenBy = running.isEmpty ? nil : running
             slots = []
             refresh()
             showStatus()
             return
         }
-        if now != 0 && takenOver {
+        if now != 0 && (takenOver || left?.switched == true) {
             Log.add(device.shortName, "found", "the keyboard runs its onboard profiles again")
             takenOver = false
+            takenBy = nil
+            if left?.switched == true { backOnboard = true }
             // Back on another profile than before is an M-key switch.
             if running != 0 && now != running { switched(to: now, picked: false) } else { load() }
             return
@@ -488,7 +503,9 @@ final class LiveKeyboardPage: DevicePage {
     }
 
     private func showStatus() {
+        if takenOver, let running = takenBy { status.show(DevicePage.hostModeText(running, "keyboard"), error: true); return }
         if takenOver { status.show("G HUB or another app has taken over the keyboard. Close it to save.", error: true); return }
+        if backOnboard { backOnboard = false; status.show(DevicePage.backOnboard); return }
         if live { status.show(runner?.problem ?? "A live effect runs while G-Lite does: the keyboard doesn't keep it"); return }
         // A keyboard that doesn't save can't say what it runs either, so it says nothing until G-Lite sets it (Windows' ClearStatus).
         if !kind.profile { status.show(unknownStored && !dirty ? "" : "Set by G-Lite, not saved to the keyboard"); return }
@@ -519,6 +536,7 @@ final class LiveKeyboardPage: DevicePage {
         let startedAt = previewSequence, kind = self.kind
         var read: [[UInt8]] = [], vertical = false, saved: Lighting?, dropped = false, readLevel = 100, code = -1
         var slotsRead: [Int] = [], runningRead = 0, hostRead = false, keysRead: [[UInt8]]?, profiles: UInt8 = 0
+        var left: (switched: Bool, running: [String])?
         let keyEditsAtStart = gKeyEdits
         run({ hidpp in
             code = self.layoutCode(hidpp)
@@ -526,6 +544,12 @@ final class LiveKeyboardPage: DevicePage {
             (read, vertical) = try G915Lighting.clusters(hidpp)
             if kind.profile, let (found, now, onboard) = try? G915Lighting.slots(hidpp) {
                 slotsRead = found; runningRead = now; hostRead = !onboard
+                if hostRead {
+                    left = self.leaveHostMode(hidpp)
+                    if left!.switched, let (again, nowAgain, onboardAgain) = try? G915Lighting.slots(hidpp) {
+                        slotsRead = again; runningRead = nowAgain; hostRead = !onboardAgain
+                    }
+                }
                 profiles = (try? hidpp.featureIndex(0x8100)) ?? 0
             }
             // The saved lighting only when nothing is remembered, since a remembered lighting replaces it; the G keys always.
@@ -555,6 +579,8 @@ final class LiveKeyboardPage: DevicePage {
             self.running = runningRead
             self.profilesFeature = profiles
             self.takenOver = hostRead
+            self.takenBy = hostRead && left?.running.isEmpty == false ? left!.running : nil
+            if left?.switched == true && !hostRead { self.backOnboard = true }
             // G key edits made during the read are kept, unless the keys are another slot's now.
             let sameSlot = keysRead != nil && runningRead == self.gKeysSector
             self.storedGKeys = keysRead

@@ -1,22 +1,22 @@
 import AppKit
 
-// The rows layout of Windows 0.1.0-beta (app/Rows.cs), like macOS's System Settings: titled sections, one below the other, of rows
-// each with a title and a hint at the left and one control at the right. A page keeps the device's picture above them (sticky) and
+// The rows layout of Windows (app/Rows.cs): titled sections, one below the other, their rows on the page without box or rules,
+// each with a title and a hint under it at the left and one control at the right. A page keeps the device's picture above them (sticky) and
 // scrolls the sections under it. A row or section the device doesn't have is hidden (isHidden), one that doesn't apply now greyed
 // (RowView.enable); a stack view leaves hidden views out, so nothing moves by hand as Windows' RowLayout does.
 enum Rows {
-    static let height: CGFloat = 56, inset: CGFloat = 16
+    static let height: CGFloat = 44, inset: CGFloat = 0
     // Every kind of control has one width in a row, so the same control looks the same on every screen.
     static let controlWidth: CGFloat = 240, valueWidth: CGFloat = 64
     // The picture and the sections keep the window's usual width, centred, when the window is wider (full screen): a key picture's
     // height follows its width, so it pushed the rows out of sight.
     static let maxWidth: CGFloat = 640
 
-    // A section: its title, then its rows in a rounded box.
+    // A section: its heading in small dim spaced capitals (Windows' Rows.Heading), then its rows.
     static func section(_ title: String, _ rows: [NSView]) -> NSStackView {
-        let heading = NSTextField(labelWithString: title)
-        heading.font = .systemFont(ofSize: 11, weight: .semibold)
-        heading.textColor = .secondaryLabelColor
+        let heading = NSTextField(labelWithAttributedString: NSAttributedString(string: title.uppercased(), attributes: [
+            .font: NSFont.systemFont(ofSize: 10, weight: .semibold), .foregroundColor: NSColor.secondaryLabelColor, .kern: 1.2]))
+        heading.setAccessibilityLabel(title)
         let box = SectionBox(rows)
         let section = NSStackView(views: [heading, box])
         section.orientation = .vertical
@@ -90,7 +90,7 @@ enum Rows {
         let content = NSStackView(views: sections)
         content.orientation = .vertical
         content.alignment = .leading
-        content.spacing = 20
+        content.spacing = 28
         for section in sections { section.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true }
         let document = FlippedView()
         content.translatesAutoresizingMaskIntoConstraints = false
@@ -156,71 +156,45 @@ final class FlippedView: NSView {
     override var isFlipped: Bool { true }
 }
 
-// A section's rows in a rounded box, a rule above each shown row but the first.
-final class SectionBox: NSBox {
-    private let stack: RowStack
+// A section's rows, on the page.
+final class SectionBox: NSView {
+    private let stack: NSStackView
 
     init(_ rows: [NSView]) {
-        stack = RowStack(views: rows)
+        stack = NSStackView(views: rows)
         super.init(frame: .zero)
-        boxType = .custom
-        titlePosition = .noTitle
-        cornerRadius = 8
-        borderWidth = 1
-        borderColor = .separatorColor
-        fillColor = NSColor(name: nil) { appearance in
-            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                ? NSColor.white.withAlphaComponent(0.04) : NSColor.black.withAlphaComponent(0.025)
-        }
-        contentViewMargins = .zero
         stack.orientation = .vertical
         stack.spacing = 0
         stack.alignment = .leading
         for row in rows { row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
-        // In a holder pinned to the stack: as the box's content view itself the stack wasn't sized by its rows.
-        let holder = NSView()
         stack.translatesAutoresizingMaskIntoConstraints = false
-        holder.addSubview(stack)
+        addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: holder.topAnchor),
-            stack.bottomAnchor.constraint(equalTo: holder.bottomAnchor),
-            stack.leadingAnchor.constraint(equalTo: holder.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: holder.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: topAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
         ])
-        contentView = holder
     }
 
     required init?(coder: NSCoder) { fatalError() }
 }
 
-// The rows' stack: each layout (a row shown or hidden) sets which rows get a rule.
-final class RowStack: NSStackView {
-    override func layout() {
-        super.layout()
-        var first = true
-        for view in arrangedSubviews where !view.isHidden {
-            (view as? RowView)?.ruled = !first
-            first = false
-        }
-    }
-}
-
 final class RowView: NSView {
     let title: NSTextField, hint: NSTextField
     let control: NSView
-    var ruled = false { didSet { if ruled != oldValue { needsDisplay = true } } }
 
     init(_ titleText: String, _ hintText: String, _ rowControl: NSView) {
         title = NSTextField(labelWithString: titleText)
         hint = NSTextField(wrappingLabelWithString: hintText)
         control = rowControl
         super.init(frame: .zero)
-        title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .medium)
+        title.font = .systemFont(ofSize: NSFont.systemFontSize)
         hint.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         hint.textColor = .secondaryLabelColor
-        // A hint too long for its line wraps, and the row grows past its usual height.
-        hint.maximumNumberOfLines = 2
-        title.lineBreakMode = .byTruncatingTail
+        // Each line ends with an ellipsis at the control, the whole text in the tooltip (Windows' RowTitle).
+        hint.maximumNumberOfLines = 1
+        for label in [title, hint] { label.lineBreakMode = .byTruncatingTail }
         for label in [title, hint] { label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
         // The control keeps its size; the text takes the rest of the row.
         if let stack = control as? NSStackView { stack.setHuggingPriority(.required, for: .horizontal) }
@@ -228,12 +202,12 @@ final class RowView: NSView {
         let text = NSStackView(views: [title, hint])
         text.orientation = .vertical
         text.alignment = .leading
-        text.spacing = 2
+        text.spacing = 1
         for view in [text, control] { view.translatesAutoresizingMaskIntoConstraints = false; addSubview(view) }
         NSLayoutConstraint.activate([
             heightAnchor.constraint(greaterThanOrEqualToConstant: Rows.height),
-            text.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: 10),
-            text.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -10),
+            text.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: 4),
+            text.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -4),
             text.centerYAnchor.constraint(equalTo: centerYAnchor),
             text.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Rows.inset),
             control.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Rows.inset),
@@ -248,19 +222,14 @@ final class RowView: NSView {
     override func layout() {
         hint.isHidden = hint.stringValue.isEmpty
         super.layout()
+        let cut = title.intrinsicContentSize.width > title.frame.width + 1
+            || (!hint.isHidden && hint.intrinsicContentSize.width > hint.frame.width + 1)
+        toolTip = cut ? title.stringValue + (hint.isHidden ? "" : "\n" + hint.stringValue) : nil
     }
 
     // A row whose setting doesn't apply now is greyed, both lines.
     func enable(_ on: Bool) {
         title.textColor = on ? .labelColor : .tertiaryLabelColor
         hint.textColor = on ? .secondaryLabelColor : .tertiaryLabelColor
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard ruled else { return }
-        NSColor.separatorColor.setFill()
-        // Flipped or not, the rule goes along the row's top edge.
-        let y = isFlipped ? 0 : bounds.height - 1
-        NSRect(x: Rows.inset, y: y, width: bounds.width - 2 * Rows.inset, height: 1).fill()
     }
 }

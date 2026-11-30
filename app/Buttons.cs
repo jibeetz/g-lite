@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Drawing;
 using System.Windows.Forms;
@@ -27,14 +28,19 @@ static class Bindings
         new ButtonAction("DPI cycle", "90050000"), new ButtonAction("DPI shift", "90070000"),
         new ButtonAction("Scroll left", "90010000"), new ButtonAction("Scroll right", "90020000"),
         new ButtonAction("Next profile", "90080000"), new ButtonAction("Previous profile", "90090000"),
+        // Next profile stops at the last profile on a G Pro Wireless (tried 2026-11-28); this one goes round, as the G502's profile button does.
+        new ButtonAction("Cycle profile", "900A0000"),
         new ButtonAction("G-shift", "900B0000"), new ButtonAction("Battery level", "900C0000"),
         new ButtonAction("Play or pause", "800300CD"), new ButtonAction("Next track", "800300B5"),
         new ButtonAction("Previous track", "800300B6"),
         new ButtonAction("Volume up", "800300E9"), new ButtonAction("Volume down", "800300EA"), new ButtonAction("Mute", "800300E2"),
+        // Ctrl+Shift+Esc, sent by the device as a key.
+        new ButtonAction("Task Manager", "80020329"),
         new ButtonAction("Disabled", "80000000"),
     };
 
-    // What a keyboard's G keys offer: the mouse's clicks, media keys and Disabled, without DPI, scrolling, profiles, G-shift and battery.
+    // What a keyboard's G keys offer: the mouse's clicks, media keys, Task Manager and Disabled, without DPI, scrolling, profiles, G-shift
+    // and battery.
     public static readonly ButtonAction[] KeyboardActions = MouseActions.Where(action => action.Bytes[0] == 0x80).ToArray();
 
     static readonly string[] Modifiers = { "Ctrl", "Shift", "Alt", "Win" };
@@ -60,7 +66,7 @@ static class Bindings
 
     static readonly Dictionary<int, string> Specials = new Dictionary<int, string>
     {
-        { 0x06, "Default DPI" }, { 0x0A, "Cycle profile" }, { 0x0E, "Mode switch" }, { 0x0F, "Host button" },
+        { 0x06, "Default DPI" }, { 0x0E, "Mode switch" }, { 0x0F, "Host button" },
         { 0x10, "Scroll down" }, { 0x11, "Scroll up" },
     };
 
@@ -120,6 +126,8 @@ static class Bindings
         {
             case Keys.D0: return 0x27;
             case Keys.Enter: return 0x28;
+            // Recording cancels on Esc before asking; it's here for Task Manager's Ctrl+Shift+Esc, which BindingInput sends.
+            case Keys.Escape: return 0x29;
             case Keys.Back: return 0x2A;
             case Keys.Tab: return 0x2B;
             case Keys.Space: return 0x2C;
@@ -162,10 +170,12 @@ static class Bindings
         return buttons == null ? null : buttons.Select(binding => (byte[])binding.Clone()).ToArray();
     }
 
-    // The G502 HERO (USB C08B) has the G502 LIGHTSPEED's slots (g502-hub's docs/hardware-notes.md, from its button spy).
+    // The G502 HERO (USB C08B) has the G502 LIGHTSPEED's slots (g502-hub's docs/hardware-notes.md, from its button spy), and so has
+    // the original G502 (C07D): its factory bindings are the HERO's (docs/reports/g502-c07d.txt), and g502-profile-manager (MIT)
+    // gives every G502 one button map.
     public static string[] Names(FoundDevice found, int count)
     {
-        int wpid = found.Models.Contains("C08B") ? 0x407F : found.WirelessId;
+        int wpid = found.Models.Contains("C08B") || found.IsOriginalG502 ? 0x407F : found.WirelessId;
         var known = found.IsG600
                 // libratbag's and g600prog's order: G4 and G5 tilt the wheel, G6 is under the ring finger, G7 and G8 are behind the
                 // wheel, G9 to G20 the thumb's keypad.
@@ -207,7 +217,6 @@ class ButtonRows
     public readonly Label Hint;
     readonly Label[] rowNames = new Label[Max];
     readonly Dropdown[] rowDropdowns = new Dropdown[Max];
-    readonly Control[] rules = new Control[Max];
     readonly TextField keyField;
     string[] names = new string[0];
     byte[][] bindings;
@@ -225,23 +234,13 @@ class ButtonRows
         for (int i = 0; i < Max; i++)
         {
             int row = i, y = i * Ui.RowHeight;
-            rowNames[i] = Ui.Text(parent, "", Rows.Inset, y + 22, () => Theme.Text, 9.75f, Ui.Semibold);
+            // A row title like the other rows', so the names line up with theirs (a plain label adds its own padding).
+            rowNames[i] = Rows.Title(parent, y, "", "").Title;
             rowDropdowns[i] = Rows.Place(parent, y, new Dropdown(), Rows.ControlWidth, Rows.ControlHeight);
-            if (i > 0) rules[i] = Rows.Rule(parent, y);
             rowNames[i].Visible = rowDropdowns[i].Visible = false;
-            if (rules[i] != null) rules[i].Visible = false;
             rowDropdowns[i].Items.AddRange(actionNames);
             rowDropdowns[i].Picked += actionIndex => Pick(row, actionIndex);
         }
-        parent.Paint += (s, e) =>
-        {
-            if (Pressed < 0 || Pressed >= Max || !rowNames[Pressed].Visible) return;
-            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            // The parent is scaled with its page.
-            float scale = parent.Width / (float)Rows.Width;
-            Ui.Fill(e.Graphics, new RectangleF(6 * scale, (Pressed * Ui.RowHeight + 6) * scale, (Rows.Width - 12) * scale,
-                (Ui.RowHeight - 12) * scale), 6 * scale, Theme.AccentBackground, Theme.AccentBackground);
-        };
         keyField = Rows.Place(parent, 0, new TextField { Visible = false }, Rows.ControlWidth, Rows.ControlHeight);
         keyField.Box.KeyDown += (s, e) => { e.Handled = e.SuppressKeyPress = true; Recorded(e.KeyData); };
     }
@@ -263,8 +262,9 @@ class ButtonRows
         {
             bool on = i < count;
             rowNames[i].Visible = on;
+            // The button being pressed (the mouse screen's spy) has its name in the accent colour: the rows have no box to tint.
+            rowNames[i].ForeColor = i == Pressed ? Theme.Accent : Theme.Text;
             rowDropdowns[i].Visible = on && i != Recording;
-            if (rules[i] != null) rules[i].Visible = on;
             if (!on) continue;
             rowNames[i].Text = names[i];
             rowDropdowns[i].AccessibleName = names[i];
@@ -305,6 +305,95 @@ class ButtonRows
         int row = Recording;
         Recording = -1;
         if (Assigned != null) Assigned(row, Bindings.Key(modifiers, usage));
+    }
+}
+
+// Sends a binding as input, for keys the device can't act on itself (the G510's and G19's G keys): down when the key goes down, up
+// when it comes up. Clicks, keystrokes (with Ctrl, Shift, Alt and Win) and the media keys; anything else does nothing (Acts is false).
+// SendInput can't reach a window running as administrator unless G-Lite runs as one too.
+static class BindingInput
+{
+    [StructLayout(LayoutKind.Sequential)]
+    struct MouseInput { public int X, Y; public uint Data, Flags, Time; public IntPtr Extra; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct KeyboardInput { public ushort VirtualKey, ScanCode; public uint Flags, Time; public IntPtr Extra; }
+    [StructLayout(LayoutKind.Explicit)]
+    struct InputData { [FieldOffset(0)] public MouseInput Mouse; [FieldOffset(0)] public KeyboardInput Keyboard; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct Input { public int Type; public InputData Data; }
+
+    [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint count, Input[] inputs, int size);
+
+    const int MouseType = 0, KeyboardType = 1;
+    const uint ExtendedKey = 0x01, KeyReleased = 0x02, XButtonDown = 0x80, XButtonUp = 0x100;
+    // Ctrl, Shift, Alt and Win, as the binding's modifier bits (the right-hand ones are bits 4 to 7).
+    static readonly ushort[] ModifierKeys = { 0x11, 0x10, 0x12, 0x5B };
+    // The media keys' consumer usages and their virtual keys.
+    static readonly Dictionary<int, ushort> MediaKeys = new Dictionary<int, ushort>
+    {
+        { 0xCD, 0xB3 }, { 0xB5, 0xB0 }, { 0xB6, 0xB1 }, { 0xE9, 0xAF }, { 0xEA, 0xAE }, { 0xE2, 0xAD }
+    };
+
+    public static bool Acts(byte[] binding)
+    {
+        if (binding == null || binding.Length < 4 || binding[0] != 0x80) return false;
+        if (binding[1] == 0x01) return (binding[3] & 0x1F) != 0;
+        if (binding[1] == 0x02) return VirtualKey(binding[3]) != 0 || (binding[3] == 0 && binding[2] != 0);
+        return binding[1] == 0x03 && MediaKeys.ContainsKey(binding[2] << 8 | binding[3]);
+    }
+
+    public static void Press(byte[] binding) { Send(binding, true); }
+
+    public static void Release(byte[] binding) { Send(binding, false); }
+
+    static void Send(byte[] binding, bool down)
+    {
+        if (!Acts(binding)) return;
+        var inputs = new List<Input>();
+        if (binding[1] == 0x01)
+        {
+            // Left, right and middle: their down flag, and up the next one; Back and Forward are X buttons 1 and 2.
+            uint[] downFlags = { 0x02, 0x08, 0x20 };
+            for (int bit = 0; bit < 5; bit++)
+            {
+                if ((binding[3] >> bit & 1) == 0) continue;
+                var mouse = new MouseInput();
+                if (bit < 3) mouse.Flags = down ? downFlags[bit] : downFlags[bit] << 1;
+                else { mouse.Flags = down ? XButtonDown : XButtonUp; mouse.Data = (uint)(bit - 2); }
+                inputs.Add(new Input { Type = MouseType, Data = new InputData { Mouse = mouse } });
+            }
+        }
+        else if (binding[1] == 0x02)
+        {
+            var modifiers = Enumerable.Range(0, 4).Where(bit => ((binding[2] | binding[2] >> 4) >> bit & 1) != 0)
+                .Select(bit => ModifierKeys[bit]).ToList();
+            var keys = new List<ushort>(modifiers);
+            ushort key = VirtualKey(binding[3]);
+            if (key != 0) keys.Add(key);
+            if (!down) keys.Reverse();
+            inputs.AddRange(keys.Select(virtualKey => KeyInput(virtualKey, down)));
+        }
+        else inputs.Add(KeyInput(MediaKeys[binding[2] << 8 | binding[3]], down));
+        SendInput((uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf(typeof(Input)));
+    }
+
+    static Input KeyInput(ushort virtualKey, bool down)
+    {
+        // Ins, Del, Home, End, Page Up and Down, the arrows and the media keys are extended keys: without the flag, the arrows and the
+        // others come as the numpad's.
+        bool extended = (virtualKey >= 0x21 && virtualKey <= 0x28) || virtualKey == 0x2D || virtualKey == 0x2E
+            || (virtualKey >= 0xAD && virtualKey <= 0xB3);
+        var keyboard = new KeyboardInput { VirtualKey = virtualKey, Flags = (extended ? ExtendedKey : 0) | (down ? 0 : KeyReleased) };
+        return new Input { Type = KeyboardType, Data = new InputData { Keyboard = keyboard } };
+    }
+
+    // The virtual key of a binding's HID usage, the way Bindings.Usage maps them back; 0 for none.
+    static ushort VirtualKey(int usage)
+    {
+        if (usage == 0) return 0;
+        for (int virtualKey = 1; virtualKey < 256; virtualKey++)
+            if (Bindings.Usage((Keys)virtualKey) == usage) return (ushort)virtualKey;
+        return 0;
     }
 }
 

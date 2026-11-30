@@ -45,7 +45,9 @@ final class FoundDevice {
     // The G600 and G300 don't speak HID++: their settings are feature reports on their vendor collection (G600.swift, G300.swift).
     var isG600: Bool { plainHid && hasVendorCollection && usbId == 0xC24A }
     var isG300: Bool { plainHid && hasVendorCollection && usbId == 0xC246 }
-    var isG510: Bool { plainHid && hasVendorCollection && [0xC22D, 0xC22E].contains(usbId) }
+    var isG510: Bool { plainHid && hasVendorCollection && [0xC22D, 0xC22E, 0xC229].contains(usbId) }
+    // The G19 and G19s (C229, its G keys' and LCD's component) get G510Page too: see docs/G19.md.
+    var isG19: Bool { isG510 && usbId == 0xC229 }
     var isG560: Bool { name.uppercased().contains("G560") && has(0x8070) }
     // Any other G keyboard with 0x8071 and 0x8040 gets live lighting (app/KeyboardKinds.cs): the G512 X 75, the G915 X, the G515 RAPID.
     var isRgbKeyboard: Bool { kind == "keyboard" && has(0x8071) && has(0x8040) }
@@ -53,6 +55,8 @@ final class FoundDevice {
     // The G305 and G304 (4074) have one status LED that 0x8070 drives live, but the mouse ignores the profile's lighting record: saved
     // as Static, the LED went off at the reload (tried on a G305; libratbag lists no LEDs for it).
     var lightIsLiveOnly: Bool { wirelessId == 0x4074 }
+    // The original G502 (Proteus Core) has no model id in 0x0003 (docs/reports/g502-c07d.txt), so its USB id tells it.
+    var isOriginalG502: Bool { models.contains("C07D") || usbId == 0xC07D }
     var wired: Bool { link == "USB" }
 
     var settingsKey: String { String(shortName.lowercased().filter { $0.isLetter || $0.isNumber }) }
@@ -77,16 +81,18 @@ final class FoundDevice {
                    options: [.regularExpression, .caseInsensitive]) != nil
     }
 
-    static func modelText(_ info: [UInt8]?) -> String {
+    // The transport bit for a receiver's wireless covers Unifying and Bolt as well as LIGHTSPEED (a Craft and an MX Master through a
+    // Unifying receiver set it, docs/reports/craft-4066.txt), so the caller names it after the receiver the device came through.
+    static func modelText(_ info: [UInt8]?, _ wireless: String = "LIGHTSPEED") -> String {
         guard let info = info, info.count >= 13 else { return "" }
         let transports = Int(info[5]) << 8 | Int(info[6])
         let ids = (0..<3).map { Int(info[7 + 2 * $0]) << 8 | Int(info[8 + 2 * $0]) }
-        let names = ["Bluetooth", "Bluetooth", "LIGHTSPEED", "USB"]
+        let names = ["Bluetooth", "Bluetooth", wireless, "USB"]
         let labels = (0..<4).filter { transports >> $0 & 1 != 0 }.map { names[$0] }
         let matches = !labels.isEmpty && labels.count <= 3
             && ids.prefix(labels.count).allSatisfy { $0 != 0 } && ids.dropFirst(labels.count).allSatisfy { $0 == 0 }
         if !matches { return ids.filter { $0 != 0 }.map { String(format: "%04X", $0) }.joined(separator: ", ") }
-        let order = ["USB", "LIGHTSPEED", "Bluetooth"]
+        let order = ["USB", wireless, "Bluetooth"]
         return labels.enumerated().map { ($0.element, ids[$0.offset]) }
             .sorted { order.firstIndex(of: $0.0)! < order.firstIndex(of: $1.0)! }
             .map { $0.0 + " " + String(format: "%04X", $0.1) }.joined(separator: ", ")
@@ -225,16 +231,17 @@ enum Devices {
         return found
     }
 
-    // The devices that don't speak HID++ (app/Devices.cs, PlainNames): the G510 and G510s, and the F310, F510 and F710 gamepads in
-    // D mode (docs/G510.md, docs/gamepads.md).
+    // The devices that don't speak HID++ (app/Devices.cs, PlainNames): the G510 and G510s, the G19 and G19s, and the F310, F510
+    // and F710 gamepads in D mode (docs/G510.md, docs/gamepads.md).
     static let plainNames: [Int: (String, String)] = [
         0xC22D: ("G510 Gaming Keyboard", "keyboard"), 0xC22E: ("G510 Gaming Keyboard", "keyboard"),
+        0xC229: ("G19 Gaming Keyboard", "keyboard"),
         0xC24A: ("G600 Gaming Mouse", "mouse"), 0xC246: ("G300 Gaming Mouse", "mouse"),
         0xC216: ("Gamepad F310", "gamepad"), 0xC218: ("Rumble Gamepad F510", "gamepad"), 0xC219: ("Wireless Gamepad F710", "gamepad"),
     ]
 
     // One per product id; the G510 takes its feature reports on its vendor collection (usage page FF00, MI_01&COL02 in an owner's
-    // report), which on a Mac is the interface that lists that page.
+    // report) and so does the G19 (G19Control; FF00 in LGS's device files), which on a Mac is the interface that lists that page.
     static func plainDevices() -> [FoundDevice] {
         let devices = HidThread.shared.sync { IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice> ?? [] }
         var found: [Int: FoundDevice] = [:]
@@ -243,7 +250,7 @@ enum Devices {
             guard let (known, kind) = plainNames[productId] else { continue }
             let pairs = IOHIDDeviceGetProperty(device, kIOHIDDeviceUsagePairsKey as CFString) as? [[String: Int]] ?? []
             // The G600 and the G300 take theirs on usage page FF80 (LGS's device files; the G300's from PeriHub).
-            let vendorPage = [0xC22D: 0xFF00, 0xC22E: 0xFF00, 0xC24A: 0xFF80, 0xC246: 0xFF80][productId]
+            let vendorPage = [0xC22D: 0xFF00, 0xC22E: 0xFF00, 0xC229: 0xFF00, 0xC24A: 0xFF80, 0xC246: 0xFF80][productId]
             let vendor = vendorPage.map { page in pairs.contains { $0[kIOHIDDeviceUsagePageKey] == page } } ?? false
             if let already = found[productId], already.hasVendorCollection || !vendor { continue }
             let port = Port(device: device, hasShort: false)
@@ -420,7 +427,7 @@ enum Devices {
         }
         let firmwareFeature = probe.feature(index, 0x0003)
         let entities = firmwareFeature == 0 ? nil : probe.call(index, firmwareFeature, 0)
-        device.models = FoundDevice.modelText(entities)
+        device.models = FoundDevice.modelText(entities, link == "Unifying" || link == "Bolt" ? link : "LIGHTSPEED")
         // The running firmware is the main application (type 0) marked active, byte 8 bit 0 (spec x0003 v4).
         var info: [UInt8]?
         var entity = 0

@@ -35,19 +35,23 @@ open
   8100 fn5  00 01 00 D0
   8100 fn5  00 01 00 E0
   8100 fn5  00 01 00 EF
+  8100 fn5
+  8100 fn5  00 00 00 10
   8100 fnB
-  = status "Matches the mouse" [Report] [Backups] G-Lite preset=– [New…] […] View=Settings DPI stage=1600 DPI=30 Report rate=1k Invert scrolling=off Effect=Cycle [Revert (off)] [Save to mouse (off)] Brightness=100 Speed=63
+  8070 fn0
+  = status "Matches the mouse" [Report] [Backups] G-Lite preset=– [New…] […] View=Settings DPI stage=1600 DPI=30 Report rate=1k Invert scrolling=off Effect=Cycle Brightness=100 [Revert (off)] [Save to mouse (off)] Speed=63
 pick View Bindings
-  = status "Matches the mouse" [Report] [Backups] G-Lite preset=– [New…] […] View=Bindings Left button=Left click Right button=Right click Wheel click=Middle click Thumb, back=Back Thumb, front=Forward Sniper=DPI shift [Revert (off)] [Save to mouse (off)] G7=DPI down G8=DPI up G9=Next profile Wheel tilt right=Scroll right Wheel tilt left=Scroll left
+  = status "Matches the mouse" [Report] [Backups] G-Lite preset=– [New…] […] View=Bindings Left button=Left click Right button=Right click Wheel click=Middle click Thumb, back=Back Thumb, front=Forward Sniper=DPI shift G7=DPI down G8=DPI up [Revert (off)] [Save to mouse (off)] G9=Next profile Wheel tilt right=Scroll right Wheel tilt left=Scroll left
 G7 pressed on the mouse
-  = status "Matches the mouse" [Report] [Backups] G-Lite preset=– [New…] […] View=Bindings Left button=Left click Right button=Right click Wheel click=Middle click Thumb, back=Back Thumb, front=Forward Sniper=DPI shift [Revert (off)] [Save to mouse (off)] G7=DPI down G8=DPI up G9=Next profile Wheel tilt right=Scroll right Wheel tilt left=Scroll left
+  = status "Matches the mouse" [Report] [Backups] G-Lite preset=– [New…] […] View=Bindings Left button=Left click Right button=Right click Wheel click=Middle click Thumb, back=Back Thumb, front=Forward Sniper=DPI shift G7=DPI down G8=DPI up [Revert (off)] [Save to mouse (off)] G9=Next profile Wheel tilt right=Scroll right Wheel tilt left=Scroll left
 pick G7 Next profile
-  = status "Buttons change when saved to the mouse" [Report] [Backups] G-Lite preset=– [New…] […] View=Bindings Left button=Left click Right button=Right click Wheel click=Middle click Thumb, back=Back Thumb, front=Forward Sniper=DPI shift [Revert] [Save to mouse] G7=Next profile G8=DPI up G9=Next profile Wheel tilt right=Scroll right Wheel tilt left=Scroll left
+  = status "Buttons change when saved to the mouse" [Report] [Backups] G-Lite preset=– [New…] […] View=Bindings Left button=Left click Right button=Right click Wheel click=Middle click Thumb, back=Back Thumb, front=Forward Sniper=DPI shift G7=Next profile G8=DPI up [Revert] [Save to mouse] G9=Next profile Wheel tilt right=Scroll right Wheel tilt left=Scroll left
 pick Thumb, front Keystroke…
-  = status "Buttons change when saved to the mouse" [Report] [Backups] G-Lite preset=– [New…] […] View=Bindings Left button=Left click (off) Right button=Right click (off) Wheel click=Middle click (off) Thumb, back=Back (off) Sniper=DPI shift (off) [Revert] [Save to mouse] G7=Next profile (off) G8=DPI up (off) G9=Next profile (off) Wheel tilt right=Scroll right (off) Wheel tilt left=Scroll left (off)
+  = status "Buttons change when saved to the mouse" [Report] [Backups] G-Lite preset=– [New…] […] View=Bindings Left button=Left click (off) Right button=Right click (off) Wheel click=Middle click (off) Thumb, back=Back (off) Sniper=DPI shift (off) G7=Next profile (off) G8=DPI up (off) [Revert] [Save to mouse] G9=Next profile (off) Wheel tilt right=Scroll right (off) Wheel tilt left=Scroll left (off)
 keys Ctrl + Shift + M
-  = status "Buttons change when saved to the mouse" [Report] [Backups] G-Lite preset=– [New…] […] View=Bindings Left button=Left click Right button=Right click Wheel click=Middle click Thumb, back=Back Thumb, front=Ctrl + Shift + M Sniper=DPI shift [Revert] [Save to mouse] G7=Next profile G8=DPI up G9=Next profile Wheel tilt right=Scroll right Wheel tilt left=Scroll left
+  = status "Buttons change when saved to the mouse" [Report] [Backups] G-Lite preset=– [New…] […] View=Bindings Left button=Left click Right button=Right click Wheel click=Middle click Thumb, back=Back Thumb, front=Ctrl + Shift + M Sniper=DPI shift G7=Next profile G8=DPI up [Revert] [Save to mouse] G9=Next profile Wheel tilt right=Scroll right Wheel tilt left=Scroll left
 press Save to mouse
+  8100 fn2
   8100 fn5  00 01
   8100 fn5  00 01 00 10
   8100 fn5  00 01 00 20
@@ -135,32 +139,36 @@ press Save to mouse
   8100 fn5  00 01 00 D0
   8100 fn5  00 01 00 E0
   8100 fn5  00 01 00 EF
+  8100 fn5
+  8100 fn5  00 00 00 10
   8100 fnB
-  = status "Saved to the mouse" [Report] [Backups] G-Lite preset=– [New…] […] View=Bindings Left button=Left click Right button=Right click Wheel click=Middle click Thumb, back=Back Thumb, front=Ctrl + Shift + M Sniper=DPI shift [Revert (off)] [Save to mouse (off)] G7=Next profile G8=DPI up G9=Next profile Wheel tilt right=Scroll right Wheel tilt left=Scroll left
+  8070 fn0
+  = status "Saved to the mouse" [Report] [Backups] G-Lite preset=– [New…] […] View=Bindings Left button=Left click Right button=Right click Wheel click=Middle click Thumb, back=Back Thumb, front=Ctrl + Shift + M Sniper=DPI shift G7=Next profile G8=DPI up [Revert (off)] [Save to mouse (off)] G9=Next profile Wheel tilt right=Scroll right Wheel tilt left=Scroll left
 pick G8 Disabled
-  = status "Buttons change when saved to the mouse" [Report] [Backups] G-Lite preset=– [New…] […] View=Bindings Left button=Left click Right button=Right click Wheel click=Middle click Thumb, back=Back Thumb, front=Ctrl + Shift + M Sniper=DPI shift [Revert] [Save to mouse] G7=Next profile G8=Disabled G9=Next profile Wheel tilt right=Scroll right Wheel tilt left=Scroll left
+  = status "Buttons change when saved to the mouse" [Report] [Backups] G-Lite preset=– [New…] […] View=Bindings Left button=Left click Right button=Right click Wheel click=Middle click Thumb, back=Back Thumb, front=Ctrl + Shift + M Sniper=DPI shift G7=Next profile G8=Disabled [Revert] [Save to mouse] G9=Next profile Wheel tilt right=Scroll right Wheel tilt left=Scroll left
 press Revert changes
-  = status "Matches the mouse" [Report] [Backups] G-Lite preset=– [New…] […] View=Bindings Left button=Left click Right button=Right click Wheel click=Middle click Thumb, back=Back Thumb, front=Ctrl + Shift + M Sniper=DPI shift [Revert (off)] [Save to mouse (off)] G7=Next profile G8=DPI up G9=Next profile Wheel tilt right=Scroll right Wheel tilt left=Scroll left
+  = status "Matches the mouse" [Report] [Backups] G-Lite preset=– [New…] […] View=Bindings Left button=Left click Right button=Right click Wheel click=Middle click Thumb, back=Back Thumb, front=Ctrl + Shift + M Sniper=DPI shift G7=Next profile G8=DPI up [Revert (off)] [Save to mouse (off)] G9=Next profile Wheel tilt right=Scroll right Wheel tilt left=Scroll left
 menu More preset actions > Save as new preset…
   menu: Save as new preset… | Rename… (off) | Delete (off)
-  = status "Matches the mouse" [Report] [Backups] [Save] [Cancel] View=Bindings Left button=Left click Right button=Right click Wheel click=Middle click Thumb, back=Back Thumb, front=Ctrl + Shift + M Sniper=DPI shift [Revert (off)] [Save to mouse (off)] G7=Next profile G8=DPI up G9=Next profile Wheel tilt right=Scroll right Wheel tilt left=Scroll left
+  = status "Matches the mouse" [Report] [Backups] [Save] [Cancel] View=Bindings Left button=Left click Right button=Right click Wheel click=Middle click Thumb, back=Back Thumb, front=Ctrl + Shift + M Sniper=DPI shift G7=Next profile G8=DPI up [Revert (off)] [Save to mouse (off)] G9=Next profile Wheel tilt right=Scroll right Wheel tilt left=Scroll left
 type Keys
-  = status "Matches the mouse" [Report] [Backups] [Save] [Cancel] View=Bindings Left button=Left click Right button=Right click Wheel click=Middle click Thumb, back=Back Thumb, front=Ctrl + Shift + M Sniper=DPI shift [Revert (off)] [Save to mouse (off)] G7=Next profile G8=DPI up G9=Next profile Wheel tilt right=Scroll right Wheel tilt left=Scroll left
+  = status "Matches the mouse" [Report] [Backups] [Save] [Cancel] View=Bindings Left button=Left click Right button=Right click Wheel click=Middle click Thumb, back=Back Thumb, front=Ctrl + Shift + M Sniper=DPI shift G7=Next profile G8=DPI up [Revert (off)] [Save to mouse (off)] G9=Next profile Wheel tilt right=Scroll right Wheel tilt left=Scroll left
 press Save
-  = status "Saved the preset Keys" [Report] [Backups] G-Lite preset=Keys [Update (off)] […] View=Bindings Left button=Left click Right button=Right click Wheel click=Middle click Thumb, back=Back Thumb, front=Ctrl + Shift + M Sniper=DPI shift [Revert (off)] [Save to mouse (off)] G7=Next profile G8=DPI up G9=Next profile Wheel tilt right=Scroll right Wheel tilt left=Scroll left
+  = status "Saved the preset Keys" [Report] [Backups] G-Lite preset=Keys [Update (off)] […] View=Bindings Left button=Left click Right button=Right click Wheel click=Middle click Thumb, back=Back Thumb, front=Ctrl + Shift + M Sniper=DPI shift G7=Next profile G8=DPI up [Revert (off)] [Save to mouse (off)] G9=Next profile Wheel tilt right=Scroll right Wheel tilt left=Scroll left
 pick G9 Mute
-  = status "Buttons change when saved to the mouse" [Report] [Backups] G-Lite preset=Keys • [Update] […] View=Bindings Left button=Left click Right button=Right click Wheel click=Middle click Thumb, back=Back Thumb, front=Ctrl + Shift + M Sniper=DPI shift [Revert] [Save to mouse] G7=Next profile G8=DPI up G9=Mute Wheel tilt right=Scroll right Wheel tilt left=Scroll left
+  = status "Buttons change when saved to the mouse" [Report] [Backups] G-Lite preset=Keys • [Update] […] View=Bindings Left button=Left click Right button=Right click Wheel click=Middle click Thumb, back=Back Thumb, front=Ctrl + Shift + M Sniper=DPI shift G7=Next profile G8=DPI up [Revert] [Save to mouse] G9=Mute Wheel tilt right=Scroll right Wheel tilt left=Scroll left
 pick View Settings
-  = status "Buttons change when saved to the mouse" [Report] [Backups] G-Lite preset=Keys • [Update] […] View=Settings DPI stage=1600 DPI=30 Report rate=1k Invert scrolling=off Effect=Cycle [Revert] [Save to mouse] Brightness=100 Speed=63
+  = status "Buttons change when saved to the mouse" [Report] [Backups] G-Lite preset=Keys • [Update] […] View=Settings DPI stage=1600 DPI=30 Report rate=1k Invert scrolling=off Effect=Cycle Brightness=100 [Revert] [Save to mouse] Speed=63
 pick Report rate 250
-  = status "Buttons and report rate change when saved to the mouse" [Report] [Backups] G-Lite preset=Keys • [Update] […] View=Settings DPI stage=1600 DPI=30 Report rate=250 Invert scrolling=off Effect=Cycle [Revert] [Save to mouse] Brightness=100 Speed=63
+  = status "Buttons and report rate change when saved to the mouse" [Report] [Backups] G-Lite preset=Keys • [Update] […] View=Settings DPI stage=1600 DPI=30 Report rate=250 Invert scrolling=off Effect=Cycle Brightness=100 [Revert] [Save to mouse] Speed=63
 press Revert changes
-  = status "Applied to the mouse, not saved on it yet" [Report] [Backups] G-Lite preset=Keys [Update (off)] […] View=Settings DPI stage=1600 DPI=30 Report rate=1k Invert scrolling=off Effect=Cycle [Revert (off)] [Save to mouse] Brightness=100 Speed=63
+  = status "Applied to the mouse, not saved on it yet" [Report] [Backups] G-Lite preset=Keys [Update (off)] […] View=Settings DPI stage=1600 DPI=30 Report rate=1k Invert scrolling=off Effect=Cycle Brightness=100 [Revert (off)] [Save to mouse] Speed=63
 pick G-Lite preset –
-  = status "Matches the mouse" [Report] [Backups] G-Lite preset=– [New…] […] View=Settings DPI stage=1600 DPI=30 Report rate=1k Invert scrolling=off Effect=Cycle [Revert (off)] [Save to mouse (off)] Brightness=100 Speed=63
+  = status "Matches the mouse" [Report] [Backups] G-Lite preset=– [New…] […] View=Settings DPI stage=1600 DPI=30 Report rate=1k Invert scrolling=off Effect=Cycle Brightness=100 [Revert (off)] [Save to mouse (off)] Speed=63
 pick Report rate 500
-  = status "Report rate changes when saved to the mouse" [Report] [Backups] G-Lite preset=– [New…] […] View=Settings DPI stage=1600 DPI=30 Report rate=500 Invert scrolling=off Effect=Cycle [Revert] [Save to mouse] Brightness=100 Speed=63
+  = status "Report rate changes when saved to the mouse" [Report] [Backups] G-Lite preset=– [New…] […] View=Settings DPI stage=1600 DPI=30 Report rate=500 Invert scrolling=off Effect=Cycle Brightness=100 [Revert] [Save to mouse] Speed=63
 press Save to mouse
+  8100 fn2
   8100 fn5  00 01
   8100 fn5  00 01 00 10
   8100 fn5  00 01 00 20
@@ -248,17 +256,21 @@ press Save to mouse
   8100 fn5  00 01 00 D0
   8100 fn5  00 01 00 E0
   8100 fn5  00 01 00 EF
+  8100 fn5
+  8100 fn5  00 00 00 10
   8100 fnB
-  = status "Saved to the mouse" [Report] [Backups] G-Lite preset=– [New…] […] View=Settings DPI stage=1600 DPI=30 Report rate=500 Invert scrolling=off Effect=Cycle [Revert (off)] [Save to mouse (off)] Brightness=100 Speed=63
+  8070 fn0
+  = status "Saved to the mouse" [Report] [Backups] G-Lite preset=– [New…] […] View=Settings DPI stage=1600 DPI=30 Report rate=500 Invert scrolling=off Effect=Cycle Brightness=100 [Revert (off)] [Save to mouse (off)] Speed=63
 pick G-Lite preset Keys
-  = status "Report rate changes when saved to the mouse" [Report] [Backups] G-Lite preset=Keys [Update (off)] […] View=Settings DPI stage=1600 DPI=30 Report rate=1k Invert scrolling=off Effect=Cycle [Revert (off)] [Save to mouse] Brightness=100 Speed=63
+  = status "Report rate changes when saved to the mouse" [Report] [Backups] G-Lite preset=Keys [Update (off)] […] View=Settings DPI stage=1600 DPI=30 Report rate=1k Invert scrolling=off Effect=Cycle Brightness=100 [Revert (off)] [Save to mouse] Speed=63
 pick View Bindings
-  = status "Report rate changes when saved to the mouse" [Report] [Backups] G-Lite preset=Keys [Update (off)] […] View=Bindings Left button=Left click Right button=Right click Wheel click=Middle click Thumb, back=Back Thumb, front=Ctrl + Shift + M Sniper=DPI shift [Revert (off)] [Save to mouse] G7=Next profile G8=DPI up G9=Next profile Wheel tilt right=Scroll right Wheel tilt left=Scroll left
+  = status "Report rate changes when saved to the mouse" [Report] [Backups] G-Lite preset=Keys [Update (off)] […] View=Bindings Left button=Left click Right button=Right click Wheel click=Middle click Thumb, back=Back Thumb, front=Ctrl + Shift + M Sniper=DPI shift G7=Next profile G8=DPI up [Revert (off)] [Save to mouse] G9=Next profile Wheel tilt right=Scroll right Wheel tilt left=Scroll left
 pick Left button Back
-  = status "No button is set to Left click. Set one to save." [Report] [Backups] G-Lite preset=Keys • [Update (off)] […] View=Bindings Left button=Back Right button=Right click Wheel click=Middle click Thumb, back=Back Thumb, front=Ctrl + Shift + M Sniper=DPI shift [Revert] [Save to mouse (off)] G7=Next profile G8=DPI up G9=Next profile Wheel tilt right=Scroll right Wheel tilt left=Scroll left
+  = status "No button is set to Left click. Set one to save." [Report] [Backups] G-Lite preset=Keys • [Update (off)] […] View=Bindings Left button=Back Right button=Right click Wheel click=Middle click Thumb, back=Back Thumb, front=Ctrl + Shift + M Sniper=DPI shift G7=Next profile G8=DPI up [Revert] [Save to mouse (off)] G9=Next profile Wheel tilt right=Scroll right Wheel tilt left=Scroll left
 pick Thumb, back Left click
-  = status "Buttons and report rate change when saved to the mouse" [Report] [Backups] G-Lite preset=Keys • [Update] […] View=Bindings Left button=Back Right button=Right click Wheel click=Middle click Thumb, back=Left click Thumb, front=Ctrl + Shift + M Sniper=DPI shift [Revert] [Save to mouse] G7=Next profile G8=DPI up G9=Next profile Wheel tilt right=Scroll right Wheel tilt left=Scroll left
+  = status "Buttons and report rate change when saved to the mouse" [Report] [Backups] G-Lite preset=Keys • [Update] […] View=Bindings Left button=Back Right button=Right click Wheel click=Middle click Thumb, back=Left click Thumb, front=Ctrl + Shift + M Sniper=DPI shift G7=Next profile G8=DPI up [Revert] [Save to mouse] G9=Next profile Wheel tilt right=Scroll right Wheel tilt left=Scroll left
 press Save to mouse
+  8100 fn2
   8100 fn5  00 01
   8100 fn5  00 01 00 10
   8100 fn5  00 01 00 20
@@ -346,5 +358,8 @@ press Save to mouse
   8100 fn5  00 01 00 D0
   8100 fn5  00 01 00 E0
   8100 fn5  00 01 00 EF
+  8100 fn5
+  8100 fn5  00 00 00 10
   8100 fnB
-  = status "Saved to the mouse" [Report] [Backups] G-Lite preset=Keys • [Update] […] View=Bindings Left button=Back Right button=Right click Wheel click=Middle click Thumb, back=Left click Thumb, front=Ctrl + Shift + M Sniper=DPI shift [Revert] [Save to mouse (off)] G7=Next profile G8=DPI up G9=Next profile Wheel tilt right=Scroll right Wheel tilt left=Scroll left
+  8070 fn0
+  = status "Saved to the mouse" [Report] [Backups] G-Lite preset=Keys • [Update] […] View=Bindings Left button=Back Right button=Right click Wheel click=Middle click Thumb, back=Left click Thumb, front=Ctrl + Shift + M Sniper=DPI shift G7=Next profile G8=DPI up [Revert] [Save to mouse (off)] G9=Next profile Wheel tilt right=Scroll right Wheel tilt left=Scroll left

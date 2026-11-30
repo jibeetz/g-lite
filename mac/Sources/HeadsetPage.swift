@@ -34,9 +34,9 @@ final class HeadsetPage: DevicePage {
         off.widthAnchor.constraint(equalToConstant: Rows.controlWidth).isActive = true
         testButton.target = self; testButton.action = #selector(testClicked)
         testButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 100).isActive = true
-        sideRow = Rows.row("Sidetone", "Your own voice, while an app uses the microphone", Rows.slider(sidetone, sideValue))
-        testRow = Rows.row("Test sidetone", "Hear yourself for 30 s", testButton)
-        offRow = Rows.row("Turn off after", "When the headset isn't used", off)
+        sideRow = Rows.row("Sidetone", "While an app uses the microphone", Rows.slider(sidetone, sideValue))
+        testRow = Rows.row("Test sidetone", "For 30 s", testButton)
+        offRow = Rows.row("Turn off after", "", off)
         for (i, slider) in bandSliders.enumerated() {
             slider.tag = i
             slider.target = self; slider.action = #selector(bandMoved(_:))
@@ -47,7 +47,7 @@ final class HeadsetPage: DevicePage {
         power = Rows.section("Power", [offRow])
         equalizer = Rows.section("Equalizer", [Rows.note("Experimental. The headset stores these bands, but it hasn't been heard to play them "
                                                          + "yet: G HUB applies its equalizer on the PC. Changes are sent to the headset right away.")]
-                                 + bandRows + [Rows.row("Flat", "Every band back to 0 dB", flatButton)])
+                                 + bandRows + [Rows.row("Flat", "Every band to 0 dB", flatButton)])
         let picture = HeadsetPicture()
         view = Rows.page(header: header, sticky: picture, sections: [Rows.section("Sound", [sideRow, testRow]), power, equalizer],
                          status: status, buttons: [])

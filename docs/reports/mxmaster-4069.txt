@@ -1,0 +1,85 @@
+G-Lite device report
+G-Lite 0.1.1-beta, Windows 11 build 26300
+2026-11-28 16:42 UTC
+
+Device    Wireless Mouse MX Master
+Kind      mouse
+Link      Unifying, slot 1, ID 4069, USB 046D:C52B
+Model     LIGHTSPEED 4071, Bluetooth B01E
+Firmware  MPM 12.10, build 0005
+Battery   90%
+Screen    OtherDevicePage
+
+Features
+01 0001 v1  feature set
+02 0003 v2  firmware
+03 0005 v0  name
+04 1D4B v0  wireless status
+05 0020 v0  config change
+06 0021 v0
+07 1000 v0  battery
+08 1806 v0  hidden internal
+09 1814 v1  change host
+0A 1B04 v3  controls
+0B 2201 v1  DPI
+0C 2100 v0
+0D 2110 v0  SmartShift
+0E 2121 v0  scroll wheel
+0F 6501 v0
+10 00C2 v0
+11 1813 v0  hidden internal
+12 1830 v0  hidden internal
+13 1890 v0  hidden internal
+14 1891 v0  hidden internal
+15 18A1 v0  hidden internal
+16 18C0 v0  hidden internal
+17 1DF3 v0  hidden internal
+18 1E00 v0  hidden
+19 1EB0 v0  hidden internal
+1A 1803 v0  hidden internal
+1B 1861 v0  hidden internal
+1C 9001 v0  hidden internal
+1D 9200 v0  hidden internal
+1E 9202 v0  hidden internal
+1F 1805 v0  hidden internal
+
+0003 firmware
+entity 0=01 42 4F 54 56 10 00 05 00 40 71 00 00 00 00 00
+entity 1=00 4D 50 4D 12 10 00 05 00 B0 1E 00 00 00 00 00
+entity 2=00 4D 50 4D 12 10 00 05 01 40 71 00 00 00 00 00
+entity 3=05 00 00 00 00 00 00 5A 00 00 00 00 00 00 00 00
+
+1814 change host
+hosts=03 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00
+
+1B04 controls
+count=08 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+control 0=00 50 00 38 01 00 01 01 00 00 00 00 00 00 00 00
+reporting 0=00 50 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+control 1=00 51 00 39 01 00 01 01 00 00 00 00 00 00 00 00
+reporting 1=00 51 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+control 2=00 52 00 3A 31 00 03 07 01 00 00 00 00 00 00 00
+reporting 2=00 52 00 00 52 00 00 00 00 00 00 00 00 00 00 00
+control 3=00 53 00 3C 31 00 02 03 01 00 00 00 00 00 00 00
+reporting 3=00 53 01 00 53 00 00 00 00 00 00 00 00 00 00 00
+control 4=00 56 00 3E 31 00 02 03 01 00 00 00 00 00 00 00
+reporting 4=00 56 01 00 56 00 00 00 00 00 00 00 00 00 00 00
+control 5=00 C3 00 A9 31 00 03 07 01 00 00 00 00 00 00 00
+reporting 5=00 C3 11 00 C3 00 00 00 00 00 00 00 00 00 00 00
+control 6=00 C4 00 9D 31 00 03 07 01 00 00 00 00 00 00 00
+reporting 6=00 C4 01 00 C4 00 00 00 00 00 00 00 00 00 00 00
+control 7=00 D7 00 B4 A0 00 04 00 03 00 00 00 00 00 00 00
+reporting 7=00 D7 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+
+2201 DPI
+sensors=01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+dpi list=00 01 90 E0 C8 06 40 00 00 00 00 00 00 00 00 00
+dpi=00 03 E8 03 E8 00 00 00 00 00 00 00 00 00 00 00
+
+2110 SmartShift
+smartshift=02 26 10 00 00 00 00 00 00 00 00 00 00 00 00 00
+
+2121 scroll wheel
+wheel=08 0C 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+mode=00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+ratchet=01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00

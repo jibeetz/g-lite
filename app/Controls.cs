@@ -140,7 +140,25 @@ class RoundedBox : Control
     {
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer
             | ControlStyles.ResizeRedraw, true);
-        Ui.Style(this, () => BackColor = Theme.Card);
+        Ui.Style(this, () => BackColor = plain ? Theme.Background : Theme.Card);
+    }
+
+    bool plain;
+
+    // Without fill or outline: a rows section (Rows.Section), its rows on the page.
+    public bool Plain
+    {
+        get { return plain; }
+        set { plain = value; BackColor = plain ? Theme.Background : Theme.Card; Invalidate(); }
+    }
+
+    // After the anchors have moved the controls inside: the Layout event comes before them (Rows fits the hints here).
+    public event Action LaidOut;
+
+    protected override void OnLayout(LayoutEventArgs e)
+    {
+        base.OnLayout(e);
+        if (LaidOut != null) LaidOut();
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -148,7 +166,7 @@ class RoundedBox : Control
         var graphics = e.Graphics;
         graphics.Clear(Parent != null ? Parent.BackColor : Theme.Background);
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        Ui.Fill(graphics, new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), 8 * Ui.DpiScale, Theme.Card, Theme.Border);
+        if (!plain) Ui.Fill(graphics, new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), 8 * Ui.DpiScale, Theme.Card, Theme.Border);
         base.OnPaint(e);
     }
 }
@@ -210,7 +228,19 @@ class FlatButton : DrawnControl
 
 class SegmentedPicker : DrawnControl
 {
-    public string[] Items = new string[0];
+    string[] items = new string[0];
+    // Repainted when the labels change: with the same segment picked, a DPI stage's new value showed only once hovered.
+    public string[] Items
+    {
+        get { return items; }
+        set
+        {
+            var labels = value ?? new string[0];
+            if (labels.SequenceEqual(items)) return;
+            items = labels;
+            Invalidate();
+        }
+    }
     public int[] Off = new int[0];
     public event Action<int> Picked;
     int index = -1, hot = -1;
@@ -330,7 +360,8 @@ class Swatch : DrawnControl
             using (var pen = new Pen(Ui.Mix(Under, Theme.Text, fade), 2 * DpiScale))
                 graphics.DrawPath(pen, path);
         float inset = Pressed ? 5 * DpiScale : 4 * DpiScale;
-        var box = new RectangleF(inset, inset, Width - 2 * inset - 1, Height - 2 * inset - 1);
+        // At x.5, the middle of the edge pixels, as Ui.Fill expects.
+        var box = new RectangleF(inset + 0.5f, inset + 0.5f, Width - 2 * inset - 1, Height - 2 * inset - 1);
         var fill = Fill ?? (Pressed ? Theme.ButtonPressed : hover && Enabled ? Theme.ButtonHover : Theme.Button);
         bool ring = Focused && ShowFocusCues && Enabled;
         Ui.Fill(graphics, box, 4 * DpiScale, Ui.Mix(Under, fill, fade), ring ? Theme.Text : Ui.Mix(Under, Theme.Border, fade));
@@ -388,12 +419,12 @@ class Toggle : DrawnControl
         float position = Now;
         float faded = Enabled ? 0 : 0.6f;
         Ui.Fill(graphics, box, box.Height / 2,
-            Ui.Mix(Ui.Mix(Theme.Button, Theme.Accent, position), Theme.Card, faded),
-            Ui.Mix(Ui.Mix(Theme.Border, Theme.Accent, position), Theme.Card, faded));
+            Ui.Mix(Ui.Mix(Theme.Button, Theme.Accent, position), Under, faded),
+            Ui.Mix(Ui.Mix(Theme.Border, Theme.Accent, position), Under, faded));
         DrawFocusRing(graphics, box.Height / 2);
         float knob = Height - 8 * DpiScale;
         float stretch = Pressed ? 4 * DpiScale : 0;
-        using (var brush = new SolidBrush(Ui.Mix(Ui.Mix(Theme.Dim, Theme.OnAccent, position), Theme.Card, faded)))
+        using (var brush = new SolidBrush(Ui.Mix(Ui.Mix(Theme.Dim, Theme.OnAccent, position), Under, faded)))
         using (var path = Ui.Round(
             new RectangleF(4 * DpiScale + position * (Width - 8 * DpiScale - knob - stretch), 4 * DpiScale, knob + stretch, knob),
             knob / 2))
@@ -661,6 +692,8 @@ class ScrollPanel : Control
     int offset, content, target;
     readonly Timer glide = new Timer { Interval = 15 };
     public bool ShowBar = true;
+    // Room above the sheet, in pixels, that scrolls away with it (under a device screen's header line).
+    public int TopPadding;
     public readonly Control Sheet = new Control();
     // A drag of the bar: the pointer's height and the offset when it started, -1 when there's none.
     int grabbedAt = -1, grabbedOffset;
@@ -681,10 +714,12 @@ class ScrollPanel : Control
         Sheet.BackColor = BackColor;
     }
 
-    // The bar's strip at the right stays the panel's, out of the sheet.
-    int SheetWidth { get { return ShowBar ? Width - (int)Math.Round(14 * Ui.DpiScale) : Width; } }
+    // The bar's strip at the right stays the panel's, out of the sheet: BarWidth at 100%.
+    public const int BarWidth = 14;
+    int SheetWidth { get { return ShowBar ? Width - (int)Math.Round(BarWidth * Ui.DpiScale) : Width; } }
 
-    void FitSheet() { Sheet.Bounds = new Rectangle(0, -offset, SheetWidth, Math.Max(content, Height)); }
+    // content counts the padding; the sheet starts below it.
+    void FitSheet() { Sheet.Bounds = new Rectangle(0, TopPadding - offset, SheetWidth, Math.Max(content - TopPadding, Height)); }
 
     protected override void Dispose(bool disposing)
     {
@@ -694,13 +729,16 @@ class ScrollPanel : Control
 
     public int Offset { get { return offset; } }
 
-    public int Content { get { return content; } }
+    // The height Fit was given, scaled with the panel since.
+    public int ContentHeight { get { return content - TopPadding; } }
 
     public void Fit(int height)
     {
-        content = height;
+        content = height + TopPadding;
         FitSheet();
         ScrollTo(offset);
+        // The bar comes, goes or changes with the content: without this it stayed as it was until something else painted the panel.
+        if (ShowBar) Invalidate();
     }
 
     // item is on the sheet.
@@ -709,6 +747,7 @@ class ScrollPanel : Control
     // area is in the sheet's coordinates; the view moves only as far as it takes.
     void Reveal(Rectangle area)
     {
+        area.Offset(0, TopPadding);
         if (area.Top < offset) ScrollTo(area.Top);
         else if (area.Bottom > offset + Height) ScrollTo(area.Bottom - Height);
     }
@@ -755,6 +794,7 @@ class ScrollPanel : Control
         offset = (int)Math.Round(offset * factor.Height);
         target = (int)Math.Round(target * factor.Height);
         content = (int)Math.Round(content * factor.Height);
+        TopPadding = (int)Math.Round(TopPadding * factor.Height);
         // The sheet is scaled after this with the panel's other children: sized here too, at the old scale's bar width, it would
         // be scaled twice.
         scaling = true;
@@ -774,7 +814,7 @@ class ScrollPanel : Control
         to = Clamp(to);
         if (to == offset) return;
         offset = to;
-        Sheet.Top = -offset;
+        Sheet.Top = TopPadding - offset;
         if (ShowBar) Invalidate();
     }
 

@@ -33,7 +33,7 @@ class DeviceTable
                 : new FakeSpeaker { Count = 2 } },
         new DeviceTable { Matches = found => found.IsG510, Screen = typeof(G510Page),
             Make = (found, fake) => new G510Page(found, fake),
-            Fake = found => new FakeG510() },
+            Fake = found => found.IsG19 ? FakeG510.G19() : new FakeG510() },
         new DeviceTable { Matches = found => found.IsG9x, Screen = typeof(MousePage),
             Make = (found, fake) => new MousePage(found, fake, new G9xMouse(G9xModel.G9x)),
             Fake = found => new FakeG9x() },

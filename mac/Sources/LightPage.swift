@@ -29,7 +29,7 @@ final class LightPage: DevicePage {
     private var screening: Bool { back && Settings.get(screenKey) == "1" }
     private var setupKey: String { "screen." + device.settingsKey }
     private lazy var screenBox: ScreenBox = {
-        let box = ScreenBox(setup: follower.setup, brightness: false, lit: "the light") { ScreenSettings.columns("").zones }
+        let box = ScreenBox(setup: follower.setup, brightness: false) { ScreenSettings.columns("").zones }
         box.changed = { [weak self] setup in
             guard let self = self else { return }
             Settings.set(self.setupKey, setup.toText())
@@ -66,22 +66,22 @@ final class LightPage: DevicePage {
             self.refresh()
         }
         var sections: [NSView] = [Rows.section("Front light", [
-            Rows.row("Power", "The light facing you", frontOn),
+            Rows.row("Power", "", frontOn),
             Rows.row("Brightness", "In lumens", Rows.slider(lumen, lumenValue)),
-            Rows.row("Color temperature", "Warm to cool, in kelvins", Rows.slider(kelvin, kelvinValue)),
+            Rows.row("Color temperature", "In kelvins", Rows.slider(kelvin, kelvinValue)),
         ])]
         if back {
             tryButton.target = self; tryButton.action = #selector(tryMenu)
             tryButton.setAccessibilityLabel("Try the light's own effects")
             tryButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 100).isActive = true
-            effectRow = Rows.row("Effect", "What the back light does", effects)
+            effectRow = Rows.row("Effect", "", effects)
             zoneRow = Rows.row("Zone", "Click the light to pick one", zonePicker)
-            colorRow = Rows.row("Color", "The picked zone's color", color)
-            speedRow = Rows.row("Speed", "How fast the effect moves", Rows.slider(speed, speedValue))
+            colorRow = Rows.row("Color", "", color)
+            speedRow = Rows.row("Speed", "", Rows.slider(speed, speedValue))
             tryRow = Rows.row("Light's own effects", "", tryButton)
             tryRow.isHidden = !device.has(0x8071)
-            let levelRow = Rows.row("Brightness", "How bright the back light is", Rows.slider(level, levelValue))
-            backRows = [Rows.row("Power", "The colored light at the back", backOn), effectRow]
+            let levelRow = Rows.row("Brightness", "", Rows.slider(level, levelValue))
+            backRows = [Rows.row("Power", "", backOn), effectRow]
             backRows += screenBox.rows
             backRows += [zoneRow, colorRow, levelRow, speedRow]
             backRows += screenBox.pauseRows
@@ -377,13 +377,13 @@ final class LightPage: DevicePage {
             speedRow.enable(moving)
             effectRow.enable(ready)
             effectRow.hint.stringValue = screening ? "The light follows the screen"
-                : moving ? "Drawn by G-Lite: it stops when you quit G-Lite" : "What the back light does"
+                : moving ? "Drawn by G-Lite while it runs" : ""
             screenBox.showing(screening)
             screenBox.pausing(screening)
             let canTry = ready && !screening && groups != nil
             tryButton.isEnabled = canTry
             tryRow.enable(canTry)
-            tryRow.hint.stringValue = trying ? "Trying \(tried): look at the light" : "Experimental: what each one does isn't known yet"
+            tryRow.hint.stringValue = trying ? "Trying \(tried): look at the light" : "Experimental"
         }
         if let light = current, light.effect == LightState.staticEffect || screening { show(light.colors) } else if current == nil { show(nil) }
         let animated = back && moving

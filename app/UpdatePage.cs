@@ -53,7 +53,8 @@ class UpdatePage : Control
         installedText.Size = new Size(200, 20);
         installedText.TextAlign = ContentAlignment.TopRight;
 
-        whatsNew = Ui.Text(this, "What's new", 20, 172, () => Theme.Dim, 9f, Ui.Semibold);
+        whatsNew = Ui.Text(this, "", 20, 172, () => Theme.Dim, 8.25f, Ui.Semibold);
+        SetWhatsNew("What's new");
         notesBox = Ui.Add(this, new RoundedBox(), 20, 194, 616, 463);
         notesBox.Anchor = Ui.Tall;
         notes = Ui.Add(notesBox, new RichTextBox
@@ -66,6 +67,9 @@ class UpdatePage : Control
         notes.HandleCreated += (s, e) => { Dark(); Later(Render); };
         notes.Resize += (s, e) => { if (notes.Width != renderedWidth) { renderedWidth = notes.Width; Later(Render); } };
         VisibleChanged += (s, e) => { if (Visible) { Arrange(); Render(); } };
+        // The page takes the window's width: shown, it's sized after the handler above. Not while the window rescales: it lays out
+        // after (Ui.Rescaling).
+        Layout += (s, e) => { if (Visible && !Ui.Rescaling) Arrange(); };
 
         status = Ui.Add(this, new StatusLine(), 20, 683, 330, 36);
         status.Anchor = Ui.Footer;
@@ -78,6 +82,13 @@ class UpdatePage : Control
         primary = Ui.Add(this, new FlatButton { Style = ButtonStyle.Primary, Text = "Update now" }, 516, 685, 120, 32);
         primary.Anchor = Ui.Footer;
         primary.Click += (s, e) => Primary();
+    }
+
+    // Like the other screens' section headings (Rows.Heading).
+    void SetWhatsNew(string title)
+    {
+        whatsNew.Text = Rows.Heading(title);
+        whatsNew.AccessibleName = title;
     }
 
     public bool FromSettings { get { return fromSettings; } set { fromSettings = value; Arrange(); } }
@@ -167,7 +178,7 @@ class UpdatePage : Control
         meta.Text = detail;
         link.Visible = newVersion != null;
         whatsNew.Visible = notesBox.Visible = newVersion != null;
-        whatsNew.Text = newState == "current" ? "What's new in " + installed : "What's new";
+        SetWhatsNew(newState == "current" ? "What's new in " + installed : "What's new");
         showSkip = newState == "available" || newState == "failed" || newState == "downloading";
         skip.Enabled = primary.Enabled = newState != "downloading";
         showPrimary = newState != "checking";
@@ -185,16 +196,23 @@ class UpdatePage : Control
         back.Visible = fromSettings;
         skip.Visible = showSkip;
         primary.Visible = showPrimary;
-        float scale = Width / 656f;
-        int x = (int)Math.Round(636 * scale);
+        // From the right and bottom edges, at the screen's scale: the page is as big as the window. Placed here, not anchored: the
+        // footer stayed where it was built when the window grew while the page was hidden.
+        float scale = Ui.DpiScale;
+        int x = Width - (int)Math.Round(20 * scale), buttonTop = Height - (int)Math.Round(45 * scale);
         foreach (var button in new[] { primary, skip, back })
         {
+            button.Top = buttonTop;
             if (button == back ? !fromSettings : button == skip ? !showSkip : !showPrimary) continue;
             x -= button.Width;
             button.Left = x;
             x -= (int)Math.Round(8 * scale);
         }
+        status.Top = buttonTop - (int)Math.Round(2 * scale);
         status.Width = Math.Max(0, x + (int)Math.Round(8 * scale) - status.Left - (int)Math.Round(12 * scale));
+        // Its whole bounds: the Layout event comes before the anchors, so setting only the height kept the old width.
+        notesBox.SetBounds(notesBox.Left, notesBox.Top, Math.Max(0, Width - 2 * notesBox.Left),
+            Math.Max(0, buttonTop - (int)Math.Round(28 * scale) - notesBox.Top));
     }
 
     void Load()
@@ -252,7 +270,7 @@ class UpdatePage : Control
             var newest = list.FirstOrDefault(release => release.Version == version);
             if (state == "available" && newest != null && newest.Date != "")
                 meta.Text = "Released " + newest.Date + (list.Count > 1 ? ", " + list.Count + " versions newer than yours" : "");
-            if (list.Count > 1) whatsNew.Text = "What's new since " + installed;
+            if (list.Count > 1) SetWhatsNew("What's new since " + installed);
         }
         notes.Clear();
         string error;

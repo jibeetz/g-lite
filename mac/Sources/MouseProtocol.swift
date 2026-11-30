@@ -6,14 +6,26 @@ struct MouseLight: Equatable {
     var color = 0xFFFFFF, period = 5000, bright = 100
     // Wave's direction, on the zones devices (ZoneLighting); not in the mouse's text.
     var direction = 6
+    // Each LED's colour for MouseProtocol.eachLed, in the order of 0x8081's ids; nil otherwise.
+    var leds: [Int]?
 
-    func toText() -> String { "\(effect)," + String(format: "%06X", color) + ",\(period),\(bright)" }
+    // The LEDs' colours after the others, space-separated, only when there are some, so older text stays the same.
+    func toText() -> String {
+        "\(effect)," + String(format: "%06X", color) + ",\(period),\(bright)" + (leds.map { "," + MouseLight.ledsText($0) } ?? "")
+    }
 
     static func fromText(_ text: String) -> MouseLight? {
         let parts = text.components(separatedBy: ",")
         guard parts.count >= 4, let effect = UInt8(parts[0]), let color = Int(parts[1], radix: 16), let period = Int(parts[2]),
               let bright = Int(parts[3]) else { return nil }
-        return MouseLight(effect: effect, color: color, period: period, bright: bright)
+        return MouseLight(effect: effect, color: color, period: period, bright: bright, leds: parts.count > 4 ? ledsFrom(parts[4]) : nil)
+    }
+
+    static func ledsText(_ leds: [Int]) -> String { leds.map { String(format: "%06X", $0) }.joined(separator: " ") }
+
+    static func ledsFrom(_ text: String) -> [Int]? {
+        let colors = text.split(separator: " ").compactMap { Int($0, radix: 16) }.map { $0 & 0xFFFFFF }
+        return colors.isEmpty ? nil : colors
     }
 }
 
@@ -28,7 +40,8 @@ struct MouseSettings: Equatable {
         let parts = text.components(separatedBy: ",")
         guard parts.count >= 5, let dpi = Int(parts[0]), let effect = UInt8(parts[1]), let color = Int(parts[2], radix: 16),
               let period = Int(parts[3]), let bright = Int(parts[4]) else { return nil }
-        var settings = MouseSettings(dpi: dpi, light: MouseLight(effect: effect, color: color, period: period, bright: bright))
+        var settings = MouseSettings(dpi: dpi, light: MouseLight(effect: effect, color: color, period: period, bright: bright,
+                                                                 leds: parts.count > 7 ? MouseLight.ledsFrom(parts[7]) : nil))
         settings.rate = parts.count > 5 ? Int(parts[5]) ?? 0 : 0
         if parts.count > 6, parts[6].count % 8 == 0, !parts[6].isEmpty {
             let bytes = Backups.bytes(parts[6])
@@ -40,7 +53,9 @@ struct MouseSettings: Equatable {
     func toText() -> String {
         let light = self.light ?? MouseLight()
         var text = "\(dpi),\(light.effect)," + String(format: "%06X", light.color) + ",\(light.period),\(light.bright),\(rate)"
-        if let buttons = buttons { text += "," + buttons.map { Log.hex($0, spaced: false).uppercased() }.joined() }
+        // Each LED's colours after the buttons, which are left empty when there are none.
+        if buttons != nil || light.leds != nil { text += "," + (buttons ?? []).map { Log.hex($0, spaced: false).uppercased() }.joined() }
+        if let leds = light.leds { text += "," + MouseLight.ledsText(leds) }
         return text
     }
 }
@@ -55,7 +70,8 @@ struct ButtonAction {
 // `80 03` + media usage, `90` + a special (DPI, profile, scroll), `80 00` nothing, `00` a macro.
 enum Bindings {
     static let leftClick: [UInt8] = [0x80, 0x01, 0x00, 0x01]
-    // What a keyboard's G keys offer: the mouse's clicks, media keys and Disabled, without DPI, scrolling, profiles, G-shift and battery.
+    // What a keyboard's G keys offer: the mouse's clicks, media keys, Task Manager and Disabled, without DPI, scrolling, profiles, G-shift
+    // and battery.
     static var keyboardActions: [ButtonAction] { mouseActions.filter { $0.bytes[0] == 0x80 } }
 
     static let mouseActions = [
@@ -65,9 +81,13 @@ enum Bindings {
         ButtonAction("DPI cycle", "90050000"), ButtonAction("DPI shift", "90070000"),
         ButtonAction("Scroll left", "90010000"), ButtonAction("Scroll right", "90020000"),
         ButtonAction("Next profile", "90080000"), ButtonAction("Previous profile", "90090000"),
+        // Next profile stops at the last profile on a G Pro Wireless (tried 2026-11-28); this one goes round, as the G502's profile button does.
+        ButtonAction("Cycle profile", "900A0000"),
         ButtonAction("G-shift", "900B0000"), ButtonAction("Battery level", "900C0000"),
         ButtonAction("Play or pause", "800300CD"), ButtonAction("Next track", "800300B5"), ButtonAction("Previous track", "800300B6"),
         ButtonAction("Volume up", "800300E9"), ButtonAction("Volume down", "800300EA"), ButtonAction("Mute", "800300E2"),
+        // Ctrl+Shift+Esc, sent by the device as a key.
+        ButtonAction("Task Manager", "80020329"),
         ButtonAction("Disabled", "80000000"),
     ]
 
@@ -89,7 +109,7 @@ enum Bindings {
         return actions.firstIndex { $0.bytes[0] == kind && $0.bytes[1] == function } ?? -1
     }
 
-    static let specials: [UInt8: String] = [0x06: "Default DPI", 0x0A: "Cycle profile", 0x0E: "Mode switch", 0x0F: "Host button",
+    static let specials: [UInt8: String] = [0x06: "Default DPI", 0x0E: "Mode switch", 0x0F: "Host button",
                                             0x10: "Scroll down", 0x11: "Scroll up"]
 
     static func key(_ modifiers: Int, _ usage: Int) -> [UInt8] { [0x80, 0x02, UInt8(modifiers), UInt8(usage)] }
@@ -128,9 +148,10 @@ enum Bindings {
     }
 
     // The buttons' names, by model (app/Buttons.cs, Names); others are numbered. The G502 HERO (USB C08B) has the G502 LIGHTSPEED's
-    // slots (g502-hub's docs/hardware-notes.md, from its button spy).
+    // slots (g502-hub's docs/hardware-notes.md, from its button spy), and so has the original G502 (C07D): its factory bindings are the
+    // HERO's (docs/reports/g502-c07d.txt), and g502-profile-manager (MIT) gives every G502 one button map.
     static func names(_ device: FoundDevice, _ count: Int) -> [String] {
-        let wireless = device.models.contains("C08B") ? 0x407F : device.wirelessId
+        let wireless = device.models.contains("C08B") || device.isOriginalG502 ? 0x407F : device.wirelessId
         let known: [String]
         if device.isG600 {
             // libratbag's and g600prog's order: G4 and G5 tilt the wheel, G6 is under the ring finger, G7 and G8 are behind the wheel,
@@ -164,10 +185,25 @@ enum MouseProtocol {
 
     static func effect(_ id: UInt8) -> EffectInfo? { effects.first { $0.id == id } }
 
+    // G-Lite's own id, not one a mouse lists: every cluster Static, then a colour for each of 0x8081's LEDs (the G203 LIGHTSYNC's three
+    // along its strip). Kept by G-Lite only, like every 0x8071 mouse light.
+    static let eachLed: UInt8 = 0xF0
+    static let eachLedEffect = EffectInfo(id: eachLed, name: "Each LED", color: true)
+
+    // A 0x1300 logo light that only takes breathing (the original G502's, docs/G502.md), without colour: breathing with a period of 0
+    // is static (it read so as the mouse came, lit steadily), and Off is taken to be a brightness of 0.
+    static let logoEffects: [EffectInfo] = [
+        EffectInfo(id: 0x00, name: "Off"),
+        EffectInfo(id: 0x01, name: "Static"),
+        EffectInfo(id: 0x0A, name: "Breathe", speed: true, minPeriod: 1000, maxPeriod: 20000, defaultPeriod: 5000),
+    ]
+
     final class State {
         var dpi = 0, stage = -1, rate = 0
         var dpis: [Int] = [], stages: [Int] = [], rates: [Int] = []
         var onboard = false, profileOk = true, fresh = false, canInvert = false, inverted = false, wired = false
+        // 0x8100 fn 2 answered other than 1: run from the PC, its onboard profiles ignored (DevicePage.leaveHostMode).
+        var host = false
         // A G9x-like mouse: its profiles are flash pages, written page by page (G9xRegisters).
         var flash = false
         // Shown, not changed: the G600, whose writes aren't tried yet.
@@ -182,6 +218,17 @@ enum MouseProtocol {
         var sector = -1, sectorSize = 0, format = 0, buttonCount = 0
         // 0x8100 fn 0 byte 4; -1 until read. OMM offers no restore on a mouse that has none.
         var factoryProfiles = -1
+        // The profiles' sectors in the directory's order, read only when there are two or more to pick from, and those turned off
+        // (G HUB lists five on a G Pro Wireless with only the first on, docs/reports/gprowireless-4079.txt). One that's off is shown
+        // like the others and turned on when it's picked (runProfile).
+        var profiles: [Int] = [], offProfiles: [Int] = []
+        // A mouse without 0x8070 whose 0x1300 has a logo LED that breathes: its index, or -1.
+        var ledLogo = -1
+        // A mouse whose lights are 0x8071 (the G203 LIGHTSYNC, the G502 X PLUS): each cluster's effect ids, by effect index; and
+        // 0x8081's LED ids, which take a colour each (Each LED).
+        var clusters: [[UInt8]] = []
+        var leds: [Int] = []
+        var hasLight: Bool { !zones.isEmpty || ledLogo >= 0 || !clusters.isEmpty }
         var buttons: [[UInt8]]?
         var current: [UInt8]?, profile: [UInt8]?
 
@@ -203,10 +250,100 @@ enum MouseProtocol {
         // records written and a profile set up from the factory one.
         static func knownFormat(_ format: Int) -> Bool { format == 2 || format == 3 }
         // Formats 4 (PRO X SUPERLIGHT) and 5 (G502 X PLUS) share format 3's layout up to 0xD0; their LED records are left as read.
-        static func classicFormat(_ format: Int) -> Bool { knownFormat(format) || format == 4 || format == 5 }
+        // Format 1 (the original G502, C07D) has it too, with nothing from 0xD0 (its lights are 0x1300) and 256-byte sectors
+        // (docs/reports/g502-c07d.txt); libratbag and g502-hub read formats 1 to 5 alike there.
+        static func classicFormat(_ format: Int) -> Bool { knownFormat(format) || format == 1 || format == 4 || format == 5 }
     }
 
     static let romSector = 0x0101
+
+    // Profile N's factory copy is 0x0100 + N when the mouse has that many (the G502's 0x0102 and 0x0103 are its profiles 2 and 3 as
+    // they left the factory, docs/reports/g502-c07d.txt); otherwise the first.
+    static func factorySector(_ state: State) -> Int {
+        state.sector >= 1 && state.sector <= state.factoryProfiles ? 0x0100 + state.sector : romSector
+    }
+
+    // The directory: 4 bytes per profile, its sector (big-endian), enabled, then 00 (LGS, G-Lite) or FF (G HUB), up to FF FF. Only its
+    // first entries are read, so without its CRC an entry that isn't like these makes it no list at all.
+    static func directoryProfiles(_ directory: [UInt8], _ count: Int) -> (all: [Int], off: [Int]) {
+        var sectors: [Int] = [], off: [Int] = []
+        var i = 0
+        while i < count && 4 * i + 3 < directory.count {
+            let sector = get16(directory, 4 * i)
+            if sector == 0xFFFF { break }
+            if sector == 0 || sector >= 0x100 || directory[4 * i + 2] > 1 || sectors.contains(sector) { return ([], []) }
+            sectors.append(sector)
+            if directory[4 * i + 2] == 0 { off.append(sector) }
+            i += 1
+        }
+        return (sectors, off)
+    }
+
+    // Sets a profile's enabled byte in the directory (libratbag writes the same byte, hidpp20_onboard_profiles_write_dict). Only that
+    // byte and the CRC change. The directory as read goes in the log rather than Backups, whose menu restores profiles only.
+    private static func turnOn(_ hidpp: Hidpp, _ state: State, _ sector: Int) throws {
+        var directory = try readSector(hidpp, 0x0000, state.sectorSize)
+        var entry = -1, i = 0
+        while 4 * i + 3 < directory.count && get16(directory, 4 * i) != 0xFFFF {
+            if get16(directory, 4 * i) == sector { entry = i; break }
+            i += 1
+        }
+        if !valid(directory) || entry < 0 || directory[4 * entry + 2] > 1 {
+            throw GLiteError.refused("The profile list on the mouse isn't as read, so P\(sector) wasn't turned on")
+        }
+        if directory[4 * entry + 2] == 1 { return }
+        if !valid(try readSector(hidpp, sector, state.sectorSize)) {
+            throw GLiteError.refused("P\(sector) holds no valid profile, so it wasn't turned on")
+        }
+        let asRead = directory
+        directory[4 * entry + 2] = 1
+        writeChecksum(&directory)
+        if let label = hidpp.deviceLabel {
+            Log.add(label, "backup", "Directory at 0000 before turning on profile " + String(format: "%04X", sector) + ": "
+                    + Log.hex(asRead, spaced: false).uppercased(), "")
+        }
+        // A write cut off halfway (the link dropping) would leave the list damaged: it goes back as read, as G9xRegisters.store does.
+        do { try write(hidpp, 0x0000, directory) } catch {
+            do { try write(hidpp, 0x0000, asRead) } catch {
+                throw GLiteError.io("Turning on P\(sector) failed (\(error)) and the profile list couldn't be put back; the log has it as it was.")
+            }
+            throw GLiteError.io("Turning on P\(sector) failed (\(error)), so the profile list as it was is back on the mouse.")
+        }
+        if let label = hidpp.deviceLabel {
+            Log.add(label, "sent", "Profile " + String(format: "%04X", sector) + " turned on in the directory at 0000", "ok")
+        }
+    }
+
+    private static func readDirectory(_ hidpp: Hidpp, _ feature: UInt8, _ count: Int) throws -> [UInt8] {
+        var directory: [UInt8] = []
+        for offset in stride(from: 0, to: 4 * count + 4, by: 16) { directory += try memory(hidpp, feature, 0x0000, offset) }
+        return directory
+    }
+
+    // The profiles the footer shows, from fn 0's reply, the directory's first bytes (nil when it couldn't be read) and the running
+    // sector; when none, why.
+    static func shownProfiles(_ info: [UInt8], _ directory: [UInt8]?, _ running: Int) -> (shown: [Int], off: [Int], why: String?) {
+        if info[3] < 2 { return ([], [], "one profile") }
+        if !State.classicFormat(Int(info[1])) && !State.wideFormat(Int(info[1])) {
+            return ([], [], "profile format \(info[1]) isn't saved by G-Lite")
+        }
+        guard let directory = directory else { return ([], [], "no directory") }
+        let (listed, off) = directoryProfiles(directory, Int(info[3]))
+        // The running profile listed as off: the enabled byte means something else on this mouse (OMM writes 00 for on and FF for off
+        // on the original SUPERLIGHT, docs/research/more-references.md), so no list, and G-Lite never turns one on.
+        if off.contains(running) { return ([], [], "the running profile reads as off, so on and off may mean something else") }
+        if listed.isEmpty { return ([], [], "a directory entry isn't as expected") }
+        if listed.count == 1 { return ([], [], "one profile listed") }
+        return (listed, off, nil)
+    }
+
+    // fn 3 runs a profile, as the mouse's profile button does. A G Pro Wireless refuses one that's off (error 02, tried 2026-11-28), so
+    // it's turned on first.
+    static func runProfile(_ hidpp: Hidpp, _ state: State, _ sector: Int) throws {
+        if !state.profiles.contains(sector) { throw GLiteError.refused("That profile isn't on the mouse") }
+        if state.offProfiles.contains(sector) { try turnOn(hidpp, state, sector) }
+        try hidpp.call(try hidpp.featureIndex(0x8100), 3, [UInt8(sector >> 8 & 0xFF), UInt8(sector & 0xFF)])
+    }
 
     // Formats 2 and 3 (libratbag, Solaar and cvuchener's hidpp agree): the report interval in ms, the default DPI stage, five 2-byte
     // stages (little-endian), 4 bytes per button, the name in UTF-16, then an 11-byte LED record per zone. The CRC is in the last two.
@@ -308,7 +445,7 @@ enum MouseProtocol {
         let light = decode(Array(profile[at..<at + lightRecordLength]))
         let defaultStage = Int(profile[defaultStageAt]), interval = Int(profile[reportIntervalAt])
         return (defaultStage < stages.count ? "\(stages[defaultStage]) DPI" : "DPI stages")
-            + ", " + (light.flatMap { effect($0.effect)?.name } ?? "lighting") + ", " + (interval > 0 ? "\(1000 / interval) Hz" : "")
+            + (light.flatMap { effect($0.effect)?.name }.map { ", " + $0 } ?? "") + ", " + (interval > 0 ? "\(1000 / interval) Hz" : "")
     }
 
     static func describeWide(_ profile: [UInt8]) -> String {
@@ -544,6 +681,26 @@ enum MouseProtocol {
             }
         } catch GLiteError.notSupported {} catch GLiteError.hidpp { state.zones.removeAll() }
         if logo < 0 { logo = state.zones.count - 1 }
+        if state.zones.isEmpty {
+            do {
+                state.clusters = try G915Lighting.clusters(hidpp).clusters
+                state.leds = try ledIds(hidpp)
+                state.effects = effects.filter { effect in state.clusters.contains { rgbIndex(effect.id, $0) >= 0 } }
+                    + (state.leds.isEmpty ? [] : [eachLedEffect])
+            } catch GLiteError.notSupported { state.clusters = [] } catch GLiteError.hidpp { state.clusters = [] }
+        }
+        // 0x1300 fn 1: the LED, its type (4 the logo) and the modes it takes (big-endian bits, 0x80 breathing), per libratbag's hidpp20.h.
+        if state.zones.isEmpty && state.clusters.isEmpty {
+            do {
+                let ledFeature = try hidpp.featureIndex(0x1300)
+                let count = min(8, Int(try hidpp.call(ledFeature, 0)[0]))
+                for led in 0..<count {
+                    let info = try hidpp.call(ledFeature, 1, [UInt8(led)])
+                    if info[1] == 4 && get16(info, 3) & 0x80 != 0 { state.ledLogo = led }
+                }
+                if state.ledLogo >= 0 { state.effects = logoEffects }
+            } catch GLiteError.notSupported {} catch GLiteError.hidpp { state.ledLogo = -1 }
+        }
         do {
             let wheelFeature = try hidpp.featureIndex(0x2121)
             state.canInvert = try hidpp.call(wheelFeature, 0)[1] & 0x08 != 0
@@ -553,13 +710,14 @@ enum MouseProtocol {
             let profilesFeature = try hidpp.featureIndex(0x8100)
             state.profilesFeature = profilesFeature
             state.onboard = try hidpp.call(profilesFeature, 2)[0] == 1
+            state.host = !state.onboard
             if state.onboard {
                 let info = try hidpp.call(profilesFeature, 0)
                 state.profileOk = false
                 state.buttonCount = min(16, Int(info[5]))
                 state.format = Int(info[1])
                 state.factoryProfiles = Int(info[4])
-                // Formats 2 to 5 keep the rate as an interval in ms, so a faster rate couldn't be saved.
+                // Formats 1 to 5 keep the rate as an interval in ms, so a faster rate couldn't be saved.
                 if State.classicFormat(state.format) { state.rates = state.rates.filter { $0 <= 1000 } }
                 state.sectorSize = get16(info, 7)
                 let current = try hidpp.call(profilesFeature, 4)
@@ -569,6 +727,11 @@ enum MouseProtocol {
                     let profile = try readSector(hidpp, state.sector, state.sectorSize)
                     state.profile = profile
                     state.profileOk = valid(profile) || state.sector >= 0x100
+                    if info[3] >= 2 && (State.classicFormat(state.format) || State.wideFormat(state.format)) {
+                        let directory: [UInt8]?
+                        do { directory = try readDirectory(hidpp, profilesFeature, Int(info[3])) } catch GLiteError.hidpp { directory = nil }
+                        (state.profiles, state.offProfiles, _) = shownProfiles(info, directory, state.sector)
+                    }
                     if state.format >= 6 {
                         let wide = State.wideFormat(state.format)
                         // Their buttons take 48 bytes from 0x30, then reserved bytes up to the G-shift layer at 0x70 (OMM's builders).
@@ -642,22 +805,109 @@ enum MouseProtocol {
     }
 
     static func setLight(_ hidpp: Hidpp, _ state: State, _ light: MouseLight) throws {
+        if state.ledLogo >= 0 { try takeLeds(hidpp); try setLogo(hidpp, state.ledLogo, light); return }
+        if !state.clusters.isEmpty { try setRgbLight(hidpp, state, light); return }
         let feature = try hidpp.featureIndex(0x8070)
         for (zone, map) in state.zones.sorted(by: { $0.key < $1.key }) {
             guard let effectIndex = map[light.effect] else { continue }
             try hidpp.call(feature, 3, [UInt8(zone), UInt8(effectIndex)] + encode(light))
         }
     }
+
+    // Tried on the original G502 (docs/G502.md): fn 5 is refused (error 02) until software control is 01 (fn 3), then takes the LED,
+    // the mode as two bytes (00 80, breathing), the brightness (taken to be 0 to 255: the logo read FF lit steadily as it came) and the
+    // period in ms. Control goes back to the firmware after (fn 3 00), as libratbag's driver does: the logo kept what was set and the
+    // DPI lights showed the DPI again. Given back on each change, the logo flickered while a slider moved, so HidppMouse holds it until
+    // the page gives it back.
+    static func setLogo(_ hidpp: Hidpp, _ led: Int, _ light: MouseLight) throws {
+        let brightness = light.effect == 0x00 ? 0 : max(1, min(100, light.bright)) * 255 / 100
+        let period = light.effect == 0x0A ? max(1000, min(20000, light.period)) : 0
+        try hidpp.call(try hidpp.featureIndex(0x1300), 5, [UInt8(led), 0x00, 0x80, UInt8(brightness >> 8), UInt8(brightness & 0xFF),
+                                                          UInt8(period >> 8), UInt8(period & 0xFF)])
+    }
+
+    // Where a cluster lists an effect: Cycle is the older 0x03 or the smooth 0x15 the keyboards have; Each LED runs on Static.
+    static func rgbIndex(_ effect: UInt8, _ ids: [UInt8]) -> Int {
+        let wanted = effect == eachLed ? 0x01 : effect
+        if let index = ids.firstIndex(of: wanted) { return index }
+        return wanted == 0x03 ? ids.firstIndex(of: 0x15) ?? -1 : -1
+    }
+
+    // A 0x8071 mouse (app/MouseProtocol.cs, SetRgbLight): software control first, as smasty/g203-led, libg203lightsync and lghub-linux
+    // do on a G203 LIGHTSYNC (fn 5 `01 03 05`), then fn 1 on each cluster with the effect's index, its parameters and 01 at byte 12.
+    // Static, the smooth cycle and wave take the brightness as G515Profile encodes it, Breathe and Cycle as their intensity. Each LED
+    // then sends a colour per LED on 0x8081, fn 1 `<id> R G B` and fn 7 (g203-led's "triple"). The mouse keeps none of it: G-Lite does,
+    // and sends it again (MousePage.liveOnly).
+    private static func setRgbLight(_ hidpp: Hidpp, _ state: State, _ light: MouseLight) throws {
+        let feature = try hidpp.featureIndex(0x8071)
+        try hidpp.call(feature, 5, [0x01, 0x03, 0x05])
+        let leds = light.effect == eachLed && !state.leds.isEmpty ? light.leds : nil
+        let brightness = max(1, min(100, light.bright))
+        for (cluster, ids) in state.clusters.enumerated() {
+            let index = rgbIndex(light.effect, ids)
+            if index < 0 { continue }
+            let id = ids[index]
+            let lighting = Lighting(effect: id, color: leds?.first ?? light.color, period: light.period, intensity: brightness)
+            // G915Lighting.encode gives the smooth cycle and wave (0x15, 0x16) a full intensity, which the keyboards set with 0x8040.
+            let encoded = id == 0x01 || id == 0x15 || id == 0x16 ? G515Profile.encode(lighting, brightness)
+                : id == 0x00 ? [UInt8](repeating: 0, count: 10) : G915Lighting.encode(id, lighting)
+            try hidpp.call(feature, 1, [UInt8(cluster), UInt8(index)] + encoded + [0x01])
+        }
+        guard let colors = leds else { return }
+        // fn 1 only, four LEDs to a message, the last repeated to fill one (the keyboards' fn 6 groups aren't known on a mouse).
+        let strip = try hidpp.featureIndex(0x8081)
+        for start in stride(from: 0, to: state.leds.count, by: 4) {
+            var entries: [UInt8] = []
+            for led in start..<start + 4 {
+                let at = min(led, state.leds.count - 1)
+                let color = G515Profile.scale(at < colors.count ? colors[at] : light.color, brightness)
+                entries += [UInt8(state.leds[at] & 0xFF), UInt8(color >> 16 & 0xFF), UInt8(color >> 8 & 0xFF), UInt8(color & 0xFF)]
+            }
+            try hidpp.call(strip, 1, entries)
+        }
+        try KeyLights.showFrame(hidpp, strip)
+    }
+
+    // 0x8081's LED ids, page by page (fn 0 `00 <page> 00`, a bit per id from byte 2, 112 to a page), keeping those read before a page
+    // the mouse refuses; none without 0x8081.
+    private static func ledIds(_ hidpp: Hidpp) throws -> [Int] {
+        let feature: UInt8
+        do { feature = try hidpp.featureIndex(0x8081) } catch GLiteError.notSupported { return [] }
+        var ids: [Int] = []
+        for page in 0..<3 {
+            let bits: [UInt8]
+            do { bits = try hidpp.call(feature, 0, [0, UInt8(page), 0]) } catch GLiteError.hidpp { break }
+            for i in 0..<14 { for bit in 0..<8 where bits[2 + i] >> bit & 1 != 0 { ids.append(page * 112 + i * 8 + bit) } }
+        }
+        return ids
+    }
+
+    static func takeLeds(_ hidpp: Hidpp) throws { try hidpp.call(try hidpp.featureIndex(0x1300), 3, [0x01]) }
+    static func releaseLeds(_ hidpp: Hidpp) throws { try hidpp.call(try hidpp.featureIndex(0x1300), 3, [0x00]) }
 }
 
 // The HID++ 2.0 mouse driver (app/Mouse.cs, HidppMouse): what the mouse screen calls, deciding by profile format.
 final class HidppMouse: MouseDriver {
     var effects: [EffectInfo] { MouseProtocol.effects }
-    func setLight(_ hidpp: Hidpp, _ state: MouseProtocol.State, _ light: MouseLight) throws { try MouseProtocol.setLight(hidpp, state, light) }
     func setRate(_ hidpp: Hidpp, _ hz: Int) throws { try MouseProtocol.setRate(hidpp, hz) }
     func setInvert(_ hidpp: Hidpp, _ on: Bool) throws { try MouseProtocol.setInvert(hidpp, on) }
 
     private var format = 0, factoryProfiles = -1
+    // Whether G-Lite holds 0x1300's software control: here rather than in the State each load replaces, which forgot it was held. Only
+    // the page's work queue touches it.
+    private var ledsHeld = false
+
+    func setLight(_ hidpp: Hidpp, _ state: MouseProtocol.State, _ light: MouseLight) throws {
+        if state.ledLogo < 0 { try MouseProtocol.setLight(hidpp, state, light); return }
+        if !ledsHeld { try MouseProtocol.takeLeds(hidpp); ledsHeld = true }
+        try MouseProtocol.setLogo(hidpp, state.ledLogo, light)
+    }
+
+    func releaseLight(_ hidpp: Hidpp) throws {
+        if !ledsHeld { return }
+        try MouseProtocol.releaseLeds(hidpp)
+        ledsHeld = false
+    }
     private var wide: Bool { MouseProtocol.State.wideFormat(format) }
 
     var hasFactory: Bool { factoryProfiles != 0 }
@@ -685,7 +935,7 @@ final class HidppMouse: MouseDriver {
         try MouseProtocol.readSector(hidpp, state.sector, state.sectorSize)
     }
 
-    // The LED records of formats 4 and 5 aren't checked, so they're kept: a zone count of 0 leaves them.
+    // The LED records of formats 4 and 5 aren't checked (format 1 has none), so they're kept: a zone count of 0 leaves them.
     private func build(_ now: [UInt8], _ want: MouseSettings, _ state: MouseProtocol.State) throws -> [UInt8] {
         if wide { return try MouseProtocol.buildWide(now, want, wired: state.wired) }
         return try MouseProtocol.build(now, want, MouseProtocol.State.knownFormat(format) ? state.zones.count : 0)
@@ -704,7 +954,7 @@ final class HidppMouse: MouseDriver {
     // changes the restored profile doesn't hold stay too: leaving onboard mode and coming back drops them (fn 1 `02` then `01`, tried
     // by PeriHub on a G502 HERO), done only when the mouse runs its onboard profiles.
     func restore(_ hidpp: Hidpp, _ state: MouseProtocol.State, _ now: [UInt8], _ data: [UInt8]?) throws {
-        let restored = try data ?? MouseProtocol.factory(try MouseProtocol.readSector(hidpp, MouseProtocol.romSector, state.sectorSize),
+        let restored = try data ?? MouseProtocol.factory(try MouseProtocol.readSector(hidpp, MouseProtocol.factorySector(state), state.sectorSize),
                                                          now, state)
         try MouseProtocol.store(hidpp, state, restored)
         if state.onboard {

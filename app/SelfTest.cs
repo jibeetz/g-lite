@@ -5,12 +5,12 @@ using System.Collections.Generic;
 static class SelfTest
 {
     static readonly string[] LayoutFiles =
-        { "g515-tkl.json", "g915-tkl.json", "g915.json", "g915-x.json", "g915-x-tkl.json", "g815.json", "g512-x-75.json", "g-full.json", "g-60.json", "g213.json", "g413.json", "g510.json", "g-pro.json", "g410.json", "g810.json", "g910.json", "mx-mechanical-mini.json", "mx-keys-s.json" };
+        { "g515-tkl.json", "g915-tkl.json", "g915.json", "g915-x.json", "g915-x-tkl.json", "g815.json", "g512-x-75.json", "g-full.json", "g-60.json", "g213.json", "g413.json", "g510.json", "g-pro.json", "g19.json", "g410.json", "g810.json", "g910.json", "mx-mechanical-mini.json", "mx-keys-s.json", "craft.json" };
 
     static bool LightsM3(FakeG510 keyboard)
     {
-        G510Keys.LightBank(keyboard, 2);
-        return keyboard.Features[0x04][1] == 0x20 && G510Keys.LitBank(keyboard, 0) == 2;
+        G510Keys.LightBank(keyboard, G510Model.G510, 2);
+        return keyboard.Features[0x04][1] == 0x20 && G510Keys.LitBank(keyboard, G510Model.G510, 0) == 2;
     }
 
     static byte[] Hex(string hex)
@@ -219,9 +219,37 @@ static class SelfTest
         MouseProtocol.Setup(heroFresh, heroFreshState, MouseProtocol.Build(heroFreshState.Profile, new MouseSettings { Dpi = 800 }, 2));
         Check(heroState.Savable && MouseProtocol.Read(hero).Dpi == 3200 && heroFreshState.Fresh && heroFreshState.Savable
             && MouseProtocol.Valid(heroFresh.Sectors[0x0000]) && MouseProtocol.Read(heroFresh).Sector == 1
-            && !MouseProtocol.Read(new FakeMouse { Info = "01010105050B1000FF0A01" }).Writable
             && MouseProtocol.Unwritten(Enumerable.Repeat((byte)0xFF, 255).ToArray()) && !MouseProtocol.Unwritten(restoredState.Profile),
-            "profile format 2 (G502 HERO) saves like format 3, a directory of zeros counts as none, format 1 stays read-only");
+            "profile format 2 (G502 HERO) saves like format 3, a directory of zeros counts as none");
+
+        var proteus = FakeMouse.ProteusCore();
+        var proteusState = MouseProtocol.Read(proteus);
+        var proteusBefore = (byte[])proteus.Sectors[0x0001].Clone();
+        var proteusWant = new MouseSettings { Dpi = 2800, Stage = 1, Rate = 500 };
+        MouseProtocol.Store(proteus, proteusState, MouseProtocol.Build(proteusState.Profile, proteusWant, 0));
+        var proteusSaved = proteus.Sectors[0x0001];
+        Check(proteusState.Savable && proteusState.SectorSize == 256 && proteusState.Stages.SequenceEqual(new[] { 1200, 2400, 3200, 6400 })
+            && proteusSaved.Length == 256 && MouseProtocol.Valid(proteusSaved) && MouseProtocol.Read(proteus).Stages[1] == 2800
+            && proteusSaved[0] == 2 && Enumerable.Range(0, 254).All(i => proteusSaved[i] == proteusBefore[i] || i == 0 || i == 5 || i == 6)
+            && MouseProtocol.Valid(MouseProtocol.Factory(proteus.Sectors[0x0101], proteusSaved, proteusState)),
+            "profile format 1 (the original G502) saves like format 3 in its 256-byte sectors, only the stage and rate change");
+
+        int[] offSlots, gamingSoftwareOffSlots;
+        var slots = MouseProtocol.DirectoryProfiles(FakeHidpp.Hex("000101FF000200FF000300FFFFFFFFFF"), 5, out offSlots);
+        var gamingSoftwareSlots = MouseProtocol.DirectoryProfiles(FakeHidpp.Hex("0001010000020100FFFF0000"), 3, out gamingSoftwareOffSlots);
+        Check(slots.SequenceEqual(new[] { 1, 2, 3 }) && offSlots.SequenceEqual(new[] { 2, 3 })
+            && gamingSoftwareSlots.SequenceEqual(new[] { 1, 2 }) && gamingSoftwareOffSlots.Length == 0
+            && MouseProtocol.DirectoryProfiles(FakeHidpp.Hex("000101FF000202FF"), 5, out offSlots).Length == 0
+            && MouseProtocol.DirectoryProfiles(FakeHidpp.Hex("000101FF000102FF"), 5, out offSlots).Length == 0
+            && MouseProtocol.DirectoryProfiles(FakeHidpp.Hex("000101FF000100FF"), 5, out offSlots).Length == 0,
+            "the profile directory lists every profile, those turned off too (G HUB), and an odd entry makes it no list");
+
+        var dex = FakeMouse.Dex();
+        dex.Sectors[0x0000] = FakeHidpp.Hex("000101FF000201FF").Concat(Enumerable.Repeat((byte)0xFF, 247)).ToArray();
+        var dexListed = MouseProtocol.Read(dex).Profiles;
+        dex.Sectors[0x0000] = FakeHidpp.Hex("000100FF000200FF").Concat(Enumerable.Repeat((byte)0xFF, 247)).ToArray();
+        Check(dexListed.SequenceEqual(new[] { 1, 2 }) && MouseProtocol.Read(dex).Profiles.Length == 0,
+            "a format 7 mouse (the DEX) lists its profiles, but none when the one running reads as off, the byte meaning something else");
 
         var headset = new FakeHeadset();
         var headsetState = HeadsetProtocol.Read(headset, true);
@@ -653,6 +681,37 @@ static class SelfTest
                     Name = "K295 Silent Wireless Keyboard", BatteryGoodOrLowOnly = true, Features = new[] { 0x40A0, 0x1814 }
                 }) == null,
             "a device that isn't a G device gets the other devices' screen only with a setting it can change, and one with media keys keeps the info page");
+        {
+            var original = new FoundDevice { Name = "Wireless Mouse MX Master", Kind = "mouse", Features = new[] { 0x1B04, 0x2110, 0x6501 } };
+            var read = OtherDevice.Read(FakeOther.MxMaster(), original);
+            Check(read.Set.ToText() == "shift:10,wheelmode:1,natural:1,button0052:0052,button0053:0053,button0056:0056,button00C3:00C3,button00C4:00C4"
+                && read.ActionsOf(0x0053).SequenceEqual(new[] { 0x0050, 0x0051, 0x0053, 0x0056 })
+                && OtherDevice.KeepSupported(OtherSettings.FromText("button0053:00C3,button0056:0050,button0050:0051"), read).ToText()
+                    == "button0056:0050",
+                "the first MX Master: its wheel mode, natural scrolling (0x6501 gesture 45) and the buttons it can remap within their groups");
+            var remaps = OtherSettings.FromText("button0053:0056,button00C3:0052");
+            remaps.Restore(OtherSettings.Remap + 0x00C3, OtherSettings.FromText("button00C3:00C3"));
+            string restored = remaps.ToText();
+            remaps.Forget(OtherSettings.Remap + 0x0053);
+            Check(restored == "button0053:0056,button00C3:00C3" && remaps.ToText() == "button00C3:00C3",
+                "a refused remap goes back and is forgotten alone, the other buttons' kept");
+        }
+        {
+            var craft = new FoundDevice { Name = "Craft Advanced Keyboard", Kind = "keyboard", Features = new[] { 0x1814, 0x1982, 0x1C00 } };
+            var read = OtherDevice.Read(FakeOther.Craft(), craft);
+            Func<byte[], string> hex = bytes => BitConverter.ToString(bytes).Replace("-", " ");
+            Check(read.Keys.Length == 17 && read.Keys[0] == 0x00C7 && read.KeysHost == 0
+                && read.Levels == 16 && read.LevelNow == 9 && read.Set[OtherSettings.Level] < 0 && read.Set[OtherSettings.Light] == 1
+                && hex(OtherDevice.KeyAction(read, 0x000A, Bindings.Key(3, 0x06))) == "00 0A 00 01 00 06 03 01"
+                && hex(OtherDevice.KeyAction(read, 0x00E7, OtherDevice.KeyActions[1].Bytes)) == "00 E7 00 07 00 CD 00 01"
+                && hex(OtherDevice.KeyAction(read, 0x00E7, OtherDevice.KeyActions[0].Bytes)) == "00 E7 00 00 00 00 00 00"
+                && hex(OtherDevice.KeyBinding(FakeHidpp.Hex("000A000100060301"))) == "80 02 03 06"
+                && hex(OtherDevice.KeyBinding(FakeHidpp.Hex("00E7000701920001"))) == "80 03 01 92"
+                && hex(OtherDevice.KeyBinding(read.Assigned[0])) == "FF 00 00 00"
+                && hex(OtherDevice.KeyBinding(FakeHidpp.Hex("000A000200030001"))) == "80 01 00 04"
+                && hex(OtherDevice.KeyAction(read, 0x000A, FakeHidpp.Hex("80010004"))) == "00 0A 00 02 00 03 00 01",
+                "the Craft: its backlight level read but not settable (0x1982 v0), its keys (0x1C00) read for this computer's Easy-Switch index, a binding stored as action, code and modifiers");
+        }
         Check(OtherSettings.FromText("dpi:1600,shift:255,invert:1,level:3,bogus:2").ToText() == "dpi:1600,shift:255,invert:1,level:3"
             && OtherSettings.FromText("").ToText() == "", "other devices' settings read back as written, skipping what isn't known");
         {
@@ -662,7 +721,7 @@ static class SelfTest
             var want = read.Set.Clone();
             want.Merge(OtherDevice.KeepSupported(OtherSettings.FromText("dpi:1625,invert:1,shift:120,thumb:1,bright:30,level:2"), read));
             var refusedSettings = OtherDevice.Apply(device, read, want, read.Set);
-            Check(want.ToText() == "dpi:1600,shift:10,invert:1" && refusedSettings.SequenceEqual(new[] { OtherSettings.Dpi })
+            Check(want.ToText() == "dpi:1600,shift:10,invert:1,wheelmode:1" && refusedSettings.SequenceEqual(new[] { OtherSettings.Dpi })
                 && device.Wheel == 0x04 && device.Shift == 10,
                 "other devices: a setting the device lacks or out of range isn't sent, and a refused one doesn't stop the others");
         }
@@ -775,6 +834,7 @@ static class SelfTest
             && !new FoundDevice { Path = @"\\?\hid#vid_046d&pid_c066" }.IsG9x, "G9x profile 2 and detection");
         Check(FoundDevice.ModelText(FakeHidpp.Hex("0400000000000EB38940B4C35500")) == "USB C355, LIGHTSPEED 40B4, Bluetooth B389"
             && FoundDevice.ModelText(FakeHidpp.Hex("0300000000000C4079C0880000")) == "USB C088, LIGHTSPEED 4079"
+            && FoundDevice.ModelText(FakeHidpp.Hex("02000000000005B35040660000"), "Unifying") == "Unifying 4066, Bluetooth B350"
             && FoundDevice.ModelText(FakeHidpp.Hex("01000000000003000000000ABA")) == "0ABA",
             "product IDs from 0x0003 as the G515, G Pro Wireless and PRO X Wireless answer");
         var g9xSaver = new FakeG9x();
@@ -836,15 +896,73 @@ static class SelfTest
                 .Same(new G510Settings { Effect = G510Settings.Cycle, Period = 3000 })
             && G510Settings.FromText("1,FF0000,100").Effect == G510Settings.Static,
             "the G510 gets its screen only when its vendor collection was found, and its backlight is the colour scaled by brightness");
-        var g510Keys = G510Keys.FromText("80020105 800300E9 nonsense");
+        var g510Keys = G510Keys.FromText("80020105 800300E9 nonsense", 18);
         var g510Switch = new FakeG510 { GameMode = true };
         Check(g510Keys.Length == 18 && G510Keys.ToText(g510Keys).StartsWith("80020105 800300E9 80000000 ")
-            && G510Keys.FromText(G510Keys.ToText(g510Keys)).Zip(g510Keys, (x, y) => x.SequenceEqual(y)).All(same => same)
+            && G510Keys.FromText(G510Keys.ToText(g510Keys), 18).Zip(g510Keys, (x, y) => x.SequenceEqual(y)).All(same => same)
             && G510Keys.GameMode(g510Switch) && !G510Keys.GameMode(new FakeG510())
-            && G510Keys.LitBank(g510Switch, 2) == 0 && LightsM3(g510Switch)
+            && G510Keys.LitBank(g510Switch, G510Model.G510, 2) == 0 && LightsM3(g510Switch)
             && KeyLayout.Load("g510.json").KeyIds().Count(id => id >= 0) == 18 + 104,
             "the G510's G key bindings read back from their text, unbound keys as Disabled; its Game mode switch is bit 2 of byte 3 of "
                 + "input report 03; M1 to M3 light as 80, 40 and 20 in feature 04; its picture lights the 18 G keys and the 104 others");
+        var g19 = new FoundDevice
+        {
+            Name = "G19 Gaming Keyboard", Kind = "keyboard", Link = "USB",
+            PlainHid = true, HasVendorCollection = true, Path = @"\\?\hid#vid_046d&pid_c229&mi_01&col02"
+        };
+        var g19Keyboard = FakeG510.G19();
+        G510Keys.LightBank(g19Keyboard, G510Model.G19, 2);
+        G510Lighting.Set(g19Keyboard, G510Model.G19, 0x3080FF);
+        Check(g19.IsG19 && !g510.IsG19 && DeviceTable.For(g19).Screen == typeof(G510Page) && G510Model.For(g19) == G510Model.G19
+            && G510Model.For(g510) == G510Model.G510
+            && g19Keyboard.Features[0x05].SequenceEqual(new byte[] { 0x05, 0x20 }) && G510Keys.LitBank(g19Keyboard, G510Model.G19, 0) == 2
+            && g19Keyboard.Features[0x07].SequenceEqual(new byte[] { 0x07, 0x30, 0x80, 0xFF })
+            && G510Lighting.Read(g19Keyboard, G510Model.G19) == 0x3080FF
+            && G510Keys.FromText("", G510Model.G19.GKeys).Length == 12 && G510Model.G19.Names.Last() == "G12"
+            && KeyLayout.Load("g19.json").KeyIds().Count(id => id >= 0) == 12 + 104,
+            "the G19 gets the G510's screen, with its colour in feature 07 and its M keys lit in 05 (M3 as 20); 12 G keys, all lit in "
+                + "its picture with the 104 others");
+        var eachLed = new MouseLight { Effect = MouseProtocol.EachLed, Color = 0xFF2020, Bright = 50, Leds = new[] { 0xFF2020, 0x3080FF, 0x30D050 } };
+        var eachPreset = new MouseSettings { Dpi = 1600, Rate = 1000, Light = eachLed }.ToText();
+        Check(MouseLight.FromText(eachLed.ToText()).Same(eachLed) && !MouseLight.FromText("240,FF2020,5000,50,FF2020 3080FF 000000").Same(eachLed)
+            && MouseSettings.FromText(eachPreset).Light.Same(eachLed) && MouseSettings.FromText(eachPreset).Buttons == null
+            && MouseLight.FromText("1,FF2020,5000,50").Leds == null && new MouseLight().ToText() == "1,FFFFFF,5000,100"
+            && MouseProtocol.RgbIndex(0x03, new byte[] { 0x00, 0x01, 0x15 }) == 2 && MouseProtocol.RgbIndex(MouseProtocol.EachLed, new byte[] { 0x00, 0x01 }) == 1,
+            "a mouse light with a colour per LED reads back from its text and from a preset without buttons; older text has none; "
+                + "Cycle falls back to 0x8071's smooth cycle and Each LED runs on Static");
+        var startupMouse = new FakeMouse { Rgb = true };
+        var startupFound = new FoundDevice { Name = "G203 LIGHTSYNC Gaming Mouse", Kind = "mouse", Features = new[] { 0x2201, 0x8071, 0x8100 } };
+        var startupColors = (byte[])startupMouse.StartupColors.Clone();
+        var startupWas = StartupEffect.Read(startupMouse, startupFound);
+        StartupEffect.Set(startupMouse, startupFound, StartupEffect.Effect, false);
+        StartupEffect.Set(startupMouse, startupFound, StartupEffect.Demo, false);
+        var startupNow = StartupEffect.Read(startupMouse, startupFound);
+        Check(startupWas.Count == 2 && startupWas[StartupEffect.Effect] && startupWas[StartupEffect.Demo]
+            && !startupNow[StartupEffect.Effect] && !startupNow[StartupEffect.Demo]
+            && startupMouse.StartupState == 2 && startupMouse.DemoState == 2 && startupMouse.StartupColors.SequenceEqual(startupColors)
+            && StartupEffect.Read(new FakeMouse(), new FoundDevice { Kind = "mouse", Features = new[] { 0x2201, 0x8070 } }).Count == 0
+            && Report.IsRead(0x8071, 3, new byte[] { 0x00, 0x00, 0x01 }) && !Report.IsRead(0x8071, 3, new byte[] { 0x01, 0x00, 0x01, 0x02 })
+            && Report.IsRead(0x8070, 4, new byte[] { 0x00, 0x01 }) && !Report.IsRead(0x8070, 5, new byte[] { 0x00, 0x01, 0x02 }),
+            "the startup effect and demo at startup: 0x8071 fn 3 sets 2 (off) and sends the colours back as read; a device that advertises "
+                + "neither has none; "
+                + "the report reads it (0x8070 fn 4, 0x8071 fn 3 with 00) and never sets it");
+        int g19Keys, g19Banks, g510KeysDown, g510Banks, otherKeys, otherBanks;
+        Check(G510Model.G19.Decode(new byte[] { 0x02, 0x01, 0x18, 0x40 }, 4, out g19Keys, out g19Banks) && g19Keys == 0x801 && g19Banks == 1
+            && G510Model.G510.Decode(new byte[] { 0x03, 0x01, 0x00, 0x22, 0x00 }, 5, out g510KeysDown, out g510Banks)
+            && g510KeysDown == (1 | 1 << 17) && g510Banks == 2
+            && !G510Model.G19.Decode(new byte[] { 0x03, 0x01, 0x00, 0x22 }, 4, out otherKeys, out otherBanks)
+            && BindingInput.Acts(Hex("800300CD")) && BindingInput.Acts(Hex("80020329")) && BindingInput.Acts(Bindings.Key(0, 0x04))
+            && BindingInput.Acts(Hex("80010010")) && !BindingInput.Acts(Hex("80000000")) && !BindingInput.Acts(Hex("90030000"))
+            && Bindings.Find(G510Model.G19.Actions, G510Keys.Unbound) >= 0
+            && G510Model.G19.Actions[Bindings.Find(G510Model.G19.Actions, G510Keys.Unbound)].Name == "Default"
+            && G510Model.G19.Actions[Bindings.Find(G510Model.G19.Actions, G510Keys.Disabled)].Name == "Disabled"
+            && G510Model.G510.Actions[Bindings.Find(G510Model.G510.Actions, G510Keys.Unbound)].Name == "Disabled"
+            && Bindings.Describe(G510Keys.Disabled) == "Disabled" && G510Keys.ToText(G510Keys.FromText("90000000", 12)).StartsWith("90000000 ")
+            && G510Model.G19.Handles(G510Keys.Disabled) && !G510Model.G19.Handles(G510Keys.Unbound)
+            && !G510Model.G510.Handles(G510Keys.Disabled) && G510Model.G510.Handles(Hex("800300CD")),
+            "the G keys' reports: the G19's 02 with G1, G12 and M1 down, the G510's 03 with G1, G18 and M2; G-Lite sends media keys, "
+                + "keystrokes and clicks, not Disabled or the mouse's specials; the G19's unbound keys are Default (their F key), its Disabled (90 00) is kept apart and "
+                + "taken by G-Lite to swallow the F key");
         var g500s = FakeG9x.G500s();
         var g500sState = G9xRegisters.Read(g500s, G9xModel.G500s);
         G9xRegisters.SetDpi(g500s, 8200, G9xModel.G500s);
@@ -1008,8 +1126,11 @@ static class SelfTest
         Check(mouseReport.Contains("ID 4079, USB 046D:C547") && mouseReport.Contains("0000=0001")
             && mouseReport.Contains("0001=" + BitConverter.ToString(mouseSpy.Inner.Sectors[1]).Replace("-", ""))
             && mouseReport.Contains("0101=") && mouseReport.Contains("dpi list=")
-            && mouseReport.Contains("zone 1 effect 3=") && !mouseReport.Contains("abc"),
-            "the mouse report has its features, profiles and no device path");
+            && mouseReport.Contains("zone 1 effect 3=") && !mouseReport.Contains("abc")
+            && mouseReport.Contains("profiles shown=none, one profile listed") && mouseReport.Contains("\nSoftware  ")
+            && Report.Build(FakeMouse.ProWireless(), new FoundDevice { Name = "G Pro Wireless Gaming Mouse", Kind = "mouse", Features = new[] { 0x8100 } },
+                "MousePage").Contains("profiles shown=P1 P2 (off) P3 (off) P4 (off) P5 (off), running P1"),
+            "the mouse report has its features, profiles, the profiles G-Lite shows and no device path");
         Check(mouseSpy.Calls.Count > 20
             && mouseSpy.Calls.All(call => Report.IsRead(call.Item1, call.Item2, call.Item3)),
             "the mouse report only reads");

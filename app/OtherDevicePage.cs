@@ -18,23 +18,47 @@ class OtherDevicePage : DevicePage
     volatile string releasedNote;
     // Set by an Easy-Switch, so the device's return reads it again.
     volatile bool switched;
+    // Buttons remapped here, which the mouse forgets when it resets: each time it connects again, the screen reads it, which sends
+    // them again. Loaded is set after the first read, which opened the connection itself.
+    volatile bool keepsButtons, loaded;
+    // Loads queued and not yet read: a connection one of them opens (or work queued before it) needs no other load, which would
+    // open the connection again, and again, while the mouse is away.
+    int loadsQueued;
     int sequence;
     readonly Timer debounce = new Timer { Interval = 120 };
 
-    // A section for each feature the device has, a setting per row; Easy-Switch is left out once read with one computer.
-    readonly RowLayout rows;
+    // A section for each feature the device has, a setting per row; Easy-Switch is left out once read with one computer. The Bindings
+    // view has its own (bindingRows): the mouse's buttons or the keyboard's keys, as on the G mice.
+    readonly RowLayout rows, bindingRows;
+    readonly SegmentedPicker viewPick;
+    bool showingBindings;
     Slider bright, dpi, shift, level;
     Label brightValue, dpiValue, shiftValue, levelValue;
     RowText shiftText, autoText, levelText, effectText;
-    Toggle shiftOn, invert, thumb, light, auto, saver, mediaKeys;
+    Toggle shiftOn, invert, thumb, natural, light, auto, saver, mediaKeys;
     Dropdown effect;
     readonly Toggle[] disableToggles = new Toggle[OtherDevice.DisableBits.Length];
     readonly int[] disableRows = new int[OtherDevice.DisableBits.Length];
     int effectRow, saverRow, mediaKeysRow;
     readonly RowText[] delayTexts = new RowText[3];
     readonly Dropdown[] delayDropdowns = new Dropdown[3];
-    SegmentedPicker hosts;
-    RoundedBox hostsBox, backlightBox, keysBox;
+    SegmentedPicker hosts, crown, platform, wheelMode;
+    RoundedBox hostsBox, backlightBox, keysBox, crownBox, wheelBox, thumbBox, buttonsBox;
+    int platformRow, wheelModeRow, thumbRow, naturalRow;
+    // A row for each of the mouse's buttons that can be remapped, filled once it's read.
+    const int MaxButtons = 8;
+    readonly RowText[] buttonTexts = new RowText[MaxButtons];
+    readonly Dropdown[] buttonDropdowns = new Dropdown[MaxButtons];
+    readonly int[] buttonRows = new int[MaxButtons];
+    // The keys 0x1C00 lets be changed, a row each (ButtonRows has up to 20), the rows shown once read; the hint on the heading's line.
+    const int MaxKeys = 20;
+    readonly int[] keyRows = new int[MaxKeys];
+    ButtonRows keyAssignments;
+    RoundedBox keyAssignmentsBox;
+    Label keyAssignmentsHeading, keyAssignmentsHint;
+    bool storingKeys;
+    readonly FlatButton backupsButton;
+    readonly Control sheet;
     int autoRow, levelRow;
     readonly int[] delayRows = new int[3];
     readonly KeyPicture picture;
@@ -45,12 +69,13 @@ class OtherDevicePage : DevicePage
 
     internal override bool Busy { get { return debounce.Enabled; } }
 
-    protected override bool ReopensWhenFound { get { return switched; } }
+    protected override bool ReopensWhenFound { get { return switched || keepsButtons; } }
 
     // From the work queue, when the connection opens or the receiver says the device is back.
     protected override void Opened(Hidpp hidpp)
     {
-        if (switched && IsHandleCreated) BeginInvoke((Action)(() => { switched = false; Load(); }));
+        bool reload = switched || (keepsButtons && loaded && System.Threading.Thread.VolatileRead(ref loadsQueued) == 0);
+        if (reload && IsHandleCreated) BeginInvoke((Action)(() => { switched = false; Load(); }));
     }
 
     // The picture's effect moves only while the screen is shown.
@@ -74,6 +99,7 @@ class OtherDevicePage : DevicePage
         debounce.Tick += (sender, e) => { debounce.Stop(); Send(); };
         remembered = OtherSettings.FromText(Settings.Get(Remembered));
         rememberedAtLoad = remembered.Clone();
+        keepsButtons = remembered.Buttons.Count > 0;
         var model = OtherDevice.Picture(found);
         // The picture stays above the rows, which scroll under it. It only shows the backlight, so it takes no clicks.
         if (model != null)
@@ -83,13 +109,29 @@ class OtherDevicePage : DevicePage
             picture = Ui.Add(this, new KeyPicture(ansi) { Live = true, Enabled = false }, 20, BodyTop, Rows.Width, PictureHeight);
             backlightPicture = new BacklightPicture(picture);
         }
-        rows = new RowLayout((picture != null ? UseBody(BodyTop + PictureHeight + 12) : UseBody()).Sheet);
+        sheet = (picture != null ? UseBody(BodyTop + PictureHeight + PictureGap) : UseBody()).Sheet;
+        rows = new RowLayout(sheet);
+        bindingRows = new RowLayout(sheet);
+        if (found.Has(0x1C00) || (found.Has(0x1B04) && found.Kind == "mouse"))
+        {
+            viewPick = Ui.Add(this, new SegmentedPicker { Items = new[] { "Settings", "Bindings" }, AccessibleName = "View", Visible = false },
+                440, 72, 196, 32);
+            viewPick.Picked += index => ShowView(index == 1);
+        }
         if (found.Has(0x8040)) Brightness();
         if (found.Has(0x2201)) Pointer();
         if (found.Has(0x2110) || found.Has(0x2111) || found.Has(0x2121)) Wheel();
-        if (found.Has(0x2150)) ThumbWheel();
+        if (found.Has(0x2150) || (found.Has(0x6501) && found.Kind == "mouse")) ThumbWheel();
+        if (found.Has(0x1B04) && found.Kind == "mouse") Buttons();
         if (found.Has(0x1982)) Backlight();
-        if (found.Has(0x40A3) || found.Has(0x4521)) KeySettings();
+        if (found.Has(0x4600)) Crown();
+        if (found.Has(0x40A3) || found.Has(0x4521) || found.Has(0x4531)) KeySettings();
+        if (found.Has(0x1C00))
+        {
+            KeyAssignments();
+            backupsButton = BackupsButton("keyboard's key assignments");
+            backupsButton.Click += (s, e) => ShowBackups();
+        }
         if (found.Has(0x1814)) EasySwitch();
         RefreshControls();
         // Keys a stopped Logi Options+ left diverted are given back at the first read, which a screen not shown also makes
@@ -113,7 +155,23 @@ class OtherDevicePage : DevicePage
         catch (Exception ex) { Log.Add(DeviceLabel, "error", "Couldn't look for Logi Options+: " + ex.Message); stopped = false; }
         if (!stopped) return;
         int released = OtherDevice.ReleaseDiverted(device);
-        if (released > 0) releasedNote = released + (released == 1 ? " key" : " keys") + " Logi Options+ had taken over work again.";
+        bool crownReleased = false;
+        if (found.Has(0x4600))
+            try { crownReleased = OtherDevice.ReleaseCrown(device); }
+            catch (HidppError) { }
+        var gestures = new List<int>();
+        if (found.Has(0x6501))
+            try { gestures = OtherDevice.ReleaseGestures(device); }
+            catch (HidppError) { }
+        var parts = new List<string>();
+        if (crownReleased) parts.Add("The crown");
+        if (gestures.Contains(46)) parts.Add("The thumb wheel");
+        int otherGestures = gestures.Count(id => id != 46);
+        if (otherGestures > 0) parts.Add(otherGestures + (otherGestures == 1 ? " gesture" : " gestures"));
+        string key = found.Kind == "mouse" ? " button" : " key";
+        if (released > 0) parts.Add(released + key + (released == 1 ? "" : "s"));
+        for (int index = 1; index < parts.Count; index++) parts[index] = parts[index].Replace("The ", "the ");
+        if (parts.Count > 0) releasedNote = string.Join(" and ", parts) + " Logi Options+ had taken over work again.";
     }
 
     // When Settings stops Logi Options+. A device that's away (switched, asleep) fails quietly: it gets its keys back when it
@@ -129,7 +187,7 @@ class OtherDevicePage : DevicePage
         Label heading;
         var box = rows.Section(found.Kind == "device" ? "Screens" : "Brightness", out heading);
         int y = rows.Row(box);
-        Rows.Row(box, y, "Brightness", found.Kind == "device" ? "The key screens; Logi Options+ may set it again" : "Logi Options+ may set it again when it starts");
+        Rows.Row(box, y, "Brightness", found.Kind == "device" ? "Key screens; Logi Options+ may set it again" : "Logi Options+ may set it again");
         bright = Rows.Slider(box, y, "Brightness", out brightValue);
         bright.Changed += (sender, e) => Change(OtherSettings.Bright, bright.Value);
     }
@@ -139,7 +197,7 @@ class OtherDevicePage : DevicePage
         Label heading;
         var box = rows.Section("Pointer", out heading);
         int y = rows.Row(box);
-        Rows.Row(box, y, "Speed", "How far the pointer moves");
+        Rows.Row(box, y, "Speed", "");
         dpi = Rows.Slider(box, y, "Speed", out dpiValue);
         dpi.Step = 1;
         // A mouse with one DPI shows it, read-only.
@@ -153,15 +211,19 @@ class OtherDevicePage : DevicePage
     void Wheel()
     {
         Label heading;
-        var box = rows.Section("Scroll wheel", out heading);
+        var box = wheelBox = rows.Section("Scroll wheel", out heading);
         if (found.Has(0x2110) || found.Has(0x2111))
         {
-            int y = rows.Row(box);
+            int y = wheelModeRow = rows.Row(box);
+            Rows.Row(box, y, "Mode", "The mode shift button switches it too");
+            wheelMode = Rows.Picker(box, y, "Wheel mode", new[] { "Ratchet", "Free spin" });
+            wheelMode.Picked += picked => Change(OtherSettings.WheelMode, picked == 0 ? 1 : 0);
+            y = rows.Row(box);
             Rows.Row(box, y, "SmartShift", "Ratchet to free spin when you scroll fast");
             shiftOn = Rows.Toggle(box, y, "SmartShift");
             shiftOn.Changed += () => Change(OtherSettings.Shift, shiftOn.Checked ? shift.Value + 1 : 255);
             y = rows.Row(box);
-            shiftText = Rows.Row(box, y, "Switch to free spin at", "How fast you scroll, in turns a second");
+            shiftText = Rows.Row(box, y, "Switch to free spin at", "Turns a second");
             shift = Rows.Slider(box, y, "Switch to free spin at", out shiftValue);
             shift.Max = 49;
             shift.Step = 1;
@@ -170,20 +232,66 @@ class OtherDevicePage : DevicePage
         if (found.Has(0x2121))
         {
             int y = rows.Row(box);
-            Rows.Row(box, y, "Invert scrolling", "The wheel scrolls the other way");
+            Rows.Row(box, y, "Invert scrolling", "");
             invert = Rows.Toggle(box, y, "Invert scrolling");
             invert.Changed += () => Change(OtherSettings.Invert, invert.Checked ? 1 : 0);
         }
     }
 
+    // 0x2150's invert (the MX Master 3S), or 0x6501's natural scrolling (the MX Master, whose thumb wheel is a gesture).
     void ThumbWheel()
     {
         Label heading;
-        var box = rows.Section("Thumb wheel", out heading);
-        int y = rows.Row(box);
-        Rows.Row(box, y, "Invert", "The thumb wheel scrolls the other way");
-        thumb = Rows.Toggle(box, y, "Invert the thumb wheel");
-        thumb.Changed += () => Change(OtherSettings.Thumb, thumb.Checked ? 1 : 0);
+        var box = thumbBox = rows.Section("Thumb wheel", out heading);
+        if (found.Has(0x2150))
+        {
+            int y = thumbRow = rows.Row(box);
+            Rows.Row(box, y, "Invert", "");
+            thumb = Rows.Toggle(box, y, "Invert the thumb wheel");
+            thumb.Changed += () => Change(OtherSettings.Thumb, thumb.Checked ? 1 : 0);
+        }
+        if (found.Has(0x6501))
+        {
+            int y = naturalRow = rows.Row(box);
+            Rows.Row(box, y, "Natural scrolling", "Turns its direction around");
+            natural = Rows.Toggle(box, y, "Natural scrolling");
+            natural.Changed += () => Change(OtherSettings.Natural, natural.Checked ? 1 : 0);
+        }
+    }
+
+    // What each button does, among the buttons the mouse lets it take the action of (0x1B04's groups). Done by the mouse, not by
+    // software, so only these.
+    void Buttons()
+    {
+        Label heading;
+        buttonsBox = bindingRows.Section("Buttons", out heading);
+        for (int index = 0; index < MaxButtons; index++)
+        {
+            int slot = index;
+            int y = buttonRows[index] = bindingRows.Row(buttonsBox);
+            buttonTexts[index] = Rows.Row(buttonsBox, y, "", index == 0 ? "Sent again each time the mouse connects" : "");
+            buttonDropdowns[index] = Rows.Dropdown(buttonsBox, y, "Button " + (index + 1));
+            buttonDropdowns[index].Picked += picked =>
+            {
+                var buttons = RemappableButtons();
+                if (slot < buttons.Length) ChangeButton(buttons[slot], state.ActionsOf(buttons[slot])[picked]);
+            };
+        }
+    }
+
+    int[] RemappableButtons()
+    {
+        if (state == null) return new int[0];
+        return state.Buttons.Select(button => button.Id).Where(current.Buttons.ContainsKey).Take(MaxButtons).ToArray();
+    }
+
+    void ChangeButton(int control, int action)
+    {
+        if (loading || state == null || !current.Buttons.ContainsKey(control)) return;
+        current.Buttons[control] = action;
+        if (action == control) remembered.Buttons.Remove(control);
+        else remembered.Buttons[control] = action;
+        Changed();
     }
 
     void Backlight()
@@ -193,15 +301,15 @@ class OtherDevicePage : DevicePage
         // Plugged in, the MX Keys S's hand sensor seems off: turned on, it stays dark until a key is pressed.
         // On battery it lights at once (tried on a real one, 2026-11). The MX Mechanical Mini does the same plugged in (tried on a real one, 2026-11-26).
         int y = rows.Row(box);
-        Rows.Row(box, y, "Backlight", "Plugged in, the keys light up when you next type");
+        Rows.Row(box, y, "Backlight", "Plugged in, lights up at the next key");
         light = Rows.Toggle(box, y, "Backlight");
         light.Changed += () => Change(OtherSettings.Light, light.Checked ? 1 : 0);
         y = autoRow = rows.Row(box);
-        autoText = Rows.Row(box, y, "Automatic", "Dims by itself with the room's light");
+        autoText = Rows.Row(box, y, "Automatic", "Follows the room's light");
         auto = Rows.Toggle(box, y, "Automatic");
         auto.Changed += () => Change(OtherSettings.Auto, auto.Checked ? 1 : 0);
         y = levelRow = rows.Row(box);
-        levelText = Rows.Row(box, y, "Level", "How bright the keys are, when not automatic");
+        levelText = Rows.Row(box, y, "Level", "When not automatic");
         level = Rows.Slider(box, y, "Level", out levelValue);
         level.Step = 1;
         // Its level shows while Automatic sets it.
@@ -212,17 +320,16 @@ class OtherDevicePage : DevicePage
         effect = Rows.Dropdown(box, y, "Effect");
         effect.Picked += picked => Change(OtherSettings.Effect, EffectChoices()[picked]);
         string[] names = { "Hands away", "Hands near", "Plugged in" };
-        string[] hints = { "Fades after this long without hands near", "Fades after this long with hands near", "Fades after this long, plugged in" };
         for (int index = 0; index < names.Length; index++)
         {
             int setting = OtherSettings.Delays[index];
             y = delayRows[index] = rows.Row(box);
-            delayTexts[index] = Rows.Row(box, y, names[index], hints[index]);
+            delayTexts[index] = Rows.Row(box, y, names[index], "Fades after");
             delayDropdowns[index] = Rows.Dropdown(box, y, "Fades after, " + names[index].ToLowerInvariant());
             delayDropdowns[index].Picked += picked => Change(setting, DelayChoices(current[setting])[picked]);
         }
         y = saverRow = rows.Row(box);
-        Rows.Row(box, y, "Battery saving", "Turns the backlight off below 10% battery");
+        Rows.Row(box, y, "Battery saving", "Backlight off below 10%");
         saver = Rows.Toggle(box, y, "Battery saving");
         saver.Changed += () => Change(OtherSettings.Saver, saver.Checked ? 1 : 0);
     }
@@ -235,14 +342,32 @@ class OtherDevicePage : DevicePage
         return OtherDevice.EffectIds.Where(id => state == null || (state.Effects >> id & 1) != 0).ToArray();
     }
 
+    // Logi Options+'s Crown mode; what a turn does, Options+ decides on the PC.
+    void Crown()
+    {
+        Label heading;
+        var box = crownBox = rows.Section("Crown", out heading);
+        int y = rows.Row(box);
+        Rows.Row(box, y, "Mode", "");
+        crown = Rows.Picker(box, y, "Crown mode", new[] { "Ratchet", "Free spin" });
+        crown.Picked += picked => Change(OtherSettings.Crown, picked == 0 ? 1 : 0);
+    }
+
     void KeySettings()
     {
         Label heading;
         keysBox = rows.Section("Keys", out heading);
+        if (found.Has(0x4531))
+        {
+            int y = platformRow = rows.Row(keysBox);
+            Rows.Row(keysBox, y, "Layout", "For this computer");
+            platform = Rows.Picker(keysBox, y, "Layout", new string[0]);
+            platform.Picked += picked => Change(OtherSettings.Platform, picked);
+        }
         if (found.Has(0x40A3))
         {
             int y = mediaKeysRow = rows.Row(keysBox);
-            Rows.Row(keysBox, y, "F1–F12 as media keys", "Off, they type F1–F12. Fn and Esc switch it too");
+            Rows.Row(keysBox, y, "F1–F12 as media keys", "Fn and Esc switch it too");
             mediaKeys = Rows.Toggle(keysBox, y, "F1–F12 as media keys");
             mediaKeys.Changed += () => Change(OtherSettings.MediaKeys, mediaKeys.Checked ? 1 : 0);
         }
@@ -252,11 +377,124 @@ class OtherDevicePage : DevicePage
             int bit = OtherDevice.DisableBits[index];
             string name = "Disable " + OtherDevice.DisableNames[index];
             int y = disableRows[index] = rows.Row(keysBox);
-            Rows.Row(keysBox, y, name, "The key does nothing while this is on");
+            Rows.Row(keysBox, y, name, "");
             var toggle = disableToggles[index] = Rows.Toggle(keysBox, y, name);
             toggle.Changed += () => Change(OtherSettings.Disabled,
                 toggle.Checked ? current[OtherSettings.Disabled] | bit : current[OtherSettings.Disabled] & ~bit);
         }
+    }
+
+    // What each key the keyboard lets be changed does (0x1C00). Stored on the keyboard for this computer, so neither remembered nor
+    // sent again; a key Logi Options+ takes over (0x1B04) does what Options+ says instead (OpenLogi's notes).
+    void KeyAssignments()
+    {
+        keyAssignmentsBox = bindingRows.Section("Keys", out keyAssignmentsHeading);
+        for (int index = 0; index < MaxKeys; index++) keyRows[index] = bindingRows.Row(keyAssignmentsBox);
+        // At the right of the heading's line, like the G keys' (KeyboardPage); RefreshControls keeps it there.
+        keyAssignmentsHint = Value(sheet, 220, 0, Rows.Width - 200);
+        keyAssignments = new ButtonRows(keyAssignmentsBox, OtherDevice.KeyActions, keyAssignmentsHint);
+        keyAssignments.Assigned += AssignKey;
+    }
+
+    internal void RecordedKeys(Keys keys) { if (keyAssignments != null) keyAssignments.Recorded(keys); }
+
+    void ShowView(bool bindings)
+    {
+        showingBindings = bindings;
+        if (keyAssignments != null) keyAssignments.Recording = -1;
+        RefreshControls();
+    }
+
+    string BackupId { get { return found.SettingsKey; } }
+
+    // Each key is stored at once, after a backup of them all (Backups skips one that matches the last).
+    void AssignKey(int row, byte[] binding)
+    {
+        if (loading || storingKeys || state == null || row >= state.Keys.Length) return;
+        var at = state;
+        int control = at.Keys[row];
+        var want = OtherDevice.KeyAction(at, control, binding);
+        var previous = at.Assigned[row];
+        int picked = Bindings.Find(OtherDevice.KeyActions, binding);
+        LogUserAction(OtherDevice.ButtonName(control) + ": " + (picked >= 0 ? OtherDevice.KeyActions[picked].Name : Bindings.Describe(binding)));
+        storingKeys = true;
+        at.Assigned[row] = want;
+        RefreshControls();
+        ShowStatus("Storing on the keyboard…");
+        byte[] readBack = null;
+        RunOnDevice(device =>
+        {
+            var now = OtherDevice.ReadKeys(device, at);
+            Backups.Save(BackupId, now, DeviceLabel);
+            OtherDevice.StoreKey(device, at, control, want, now[control.ToString("X4")]);
+            readBack = OtherDevice.ReadKey(device, at, control);
+        }, () =>
+        {
+            storingKeys = false;
+            SetAssigned(control, readBack);
+            RefreshControls();
+            ShowStatus("Stored on the keyboard.");
+        }, message =>
+        {
+            storingKeys = false;
+            SetAssigned(control, previous);
+            RefreshControls();
+            ShowStatus(message, true);
+        });
+    }
+
+    // In the state shown now: a load queued before the write may have replaced the one the write started from.
+    void SetAssigned(int control, byte[] action)
+    {
+        int index = state == null ? -1 : Array.IndexOf(state.Keys, control);
+        if (index >= 0) state.Assigned[index] = action;
+    }
+
+    void ShowBackups()
+    {
+        bool ready = state != null && state.Keys.Length > 0 && !storingKeys;
+        BackupMenu(backupsButton, BackupId, ready ? "Restore the factory key assignments" : null,
+            () => RestoreKeys(null, "the factory key assignments"),
+            entry =>
+            {
+                int changed = entry.Data.Values.Count(action => action != null && action.Length >= 8 && (action[7] & 1) != 0);
+                return changed == 0 ? "every key its own" : changed + (changed == 1 ? " key changed" : " keys changed");
+            },
+            entry => ready && state.Keys.All(control => entry.Get(control.ToString("X4")) != null && entry.Get(control.ToString("X4")).Length >= 8),
+            entry => RestoreKeys(entry, "the backup from " + When(entry)));
+    }
+
+    // A null backup gives each key its own action back.
+    void RestoreKeys(Backups.Entry entry, string what)
+    {
+        var at = state;
+        if (at == null || storingKeys) return;
+        storingKeys = true;
+        RefreshControls();
+        LogUserAction("Restore " + what);
+        ShowStatus("Restoring " + what + "…");
+        RunOnDevice(device =>
+        {
+            var now = OtherDevice.ReadKeys(device, at);
+            Backups.Save(BackupId, now, DeviceLabel);
+            foreach (int control in at.Keys)
+            {
+                string name = control.ToString("X4");
+                var want = entry == null ? OtherDevice.KeyAction(at, control, OtherDevice.KeyActions[0].Bytes) : entry.Get(name);
+                OtherDevice.StoreKey(device, at, control, want, now[name]);
+            }
+        }, () =>
+        {
+            storingKeys = false;
+            Note = "Restored " + what;
+            Load();
+        }, message =>
+        {
+            // Some keys may be restored already: the screen reads them all again.
+            storingKeys = false;
+            Note = "Restoring stopped: " + message;
+            Load();
+        });
     }
 
     void EasySwitch()
@@ -314,12 +552,17 @@ class OtherDevicePage : DevicePage
         Changed();
     }
 
-    // The keyboard keeps these and changes them with its own keys (Fn and Esc, Fn and the light key): sent again at each load, they
-    // would undo a change made there.
-    static bool Remembers(int setting) { return setting != OtherSettings.Effect && setting != OtherSettings.MediaKeys; }
+    // The keyboard keeps these and changes them with its own keys (Fn and Esc, Fn and the light key), and the mouse its wheel mode
+    // with its button: sent again at each load, they would undo a change made there.
+    static bool Remembers(int setting)
+    {
+        return setting != OtherSettings.Effect && setting != OtherSettings.MediaKeys && setting != OtherSettings.Platform
+            && setting != OtherSettings.WheelMode;
+    }
 
     void Changed()
     {
+        keepsButtons = remembered.Buttons.Count > 0;
         dirty = true;
         releasedNote = null;
         sequence++;
@@ -363,6 +606,13 @@ class OtherDevicePage : DevicePage
             shiftText.Enable(on);
             shiftValue.Text = on ? (threshold / 4.0).ToString("0.##", CultureInfo.InvariantCulture) + "/s" : "";
         }
+        if (wheelMode != null)
+        {
+            wheelMode.Enabled = ready && current[OtherSettings.WheelMode] >= 0;
+            wheelMode.Index = current[OtherSettings.WheelMode] == 1 ? 0 : current[OtherSettings.WheelMode] == 0 ? 1 : -1;
+            wheelMode.Invalidate();
+            rows.ShowRow(wheelBox, wheelModeRow, !ready || current[OtherSettings.WheelMode] >= 0);
+        }
         if (invert != null)
         {
             invert.Enabled = ready && current[OtherSettings.Invert] >= 0;
@@ -372,6 +622,32 @@ class OtherDevicePage : DevicePage
         {
             thumb.Enabled = ready && current[OtherSettings.Thumb] >= 0;
             thumb.Checked = current[OtherSettings.Thumb] == 1;
+            rows.ShowRow(thumbBox, thumbRow, !ready || current[OtherSettings.Thumb] >= 0);
+        }
+        if (natural != null)
+        {
+            natural.Enabled = ready && current[OtherSettings.Natural] >= 0;
+            natural.Checked = current[OtherSettings.Natural] == 1;
+            rows.ShowRow(thumbBox, naturalRow, !ready || current[OtherSettings.Natural] >= 0);
+        }
+        if (thumbBox != null) rows.ShowSection(thumbBox, !ready || current[OtherSettings.Thumb] >= 0 || current[OtherSettings.Natural] >= 0);
+        if (buttonsBox != null)
+        {
+            var buttons = RemappableButtons();
+            for (int index = 0; index < MaxButtons; index++)
+            {
+                bool has = index < buttons.Length;
+                bindingRows.ShowRow(buttonsBox, buttonRows[index], has);
+                if (!has) continue;
+                var actions = state.ActionsOf(buttons[index]);
+                string name = OtherDevice.ButtonName(buttons[index]);
+                buttonTexts[index].Title.Text = name;
+                buttonDropdowns[index].AccessibleName = name;
+                buttonDropdowns[index].Items.Clear();
+                buttonDropdowns[index].Items.AddRange(actions.Select(OtherDevice.ButtonName));
+                buttonDropdowns[index].Index = Array.IndexOf(actions, current.Buttons[buttons[index]]);
+            }
+            bindingRows.ShowSection(buttonsBox, buttons.Length > 0);
         }
         if (light != null)
         {
@@ -382,11 +658,15 @@ class OtherDevicePage : DevicePage
             autoText.Enable(auto.Enabled);
             auto.Checked = lit && current[OtherSettings.Auto] == 1;
             bool manual = ready && current[OtherSettings.Level] >= 0 && lit && current[OtherSettings.Auto] != 1;
+            // A level only the keyboard's keys set is shown as read, the slider off.
+            bool readOnly = ready && current[OtherSettings.Level] < 0 && state.LevelNow >= 0;
+            int shownLevel = readOnly ? state.LevelNow : current[OtherSettings.Level];
             level.Enabled = manual;
             level.Max = ready && state.Levels > 1 ? state.Levels - 1 : 1;
-            level.Value = Math.Max(0, current[OtherSettings.Level]);
-            levelText.Enable(manual);
-            levelValue.Text = ready && current[OtherSettings.Level] >= 0 ? LevelText(current[OtherSettings.Level], state.Levels) : "";
+            level.Value = Math.Max(0, shownLevel);
+            levelText.Enable(manual || (readOnly && lit));
+            levelText.Hint.Text = readOnly ? "Set with the keyboard's backlight keys" : "When not automatic";
+            levelValue.Text = ready && shownLevel >= 0 ? LevelText(shownLevel, state.Levels) : "";
             bool delays = ready && current[OtherSettings.Away] > 0 && lit;
             for (int index = 0; index < delayDropdowns.Length; index++)
             {
@@ -411,11 +691,27 @@ class OtherDevicePage : DevicePage
             rows.ShowRow(backlightBox, effectRow, !ready || hasEffect);
             rows.ShowRow(backlightBox, saverRow, !ready || current[OtherSettings.Saver] >= 0);
             rows.ShowRow(backlightBox, autoRow, !ready || current[OtherSettings.Auto] >= 0);
-            rows.ShowRow(backlightBox, levelRow, !ready || current[OtherSettings.Level] >= 0);
+            rows.ShowRow(backlightBox, levelRow, !ready || shownLevel >= 0);
             foreach (int row in delayRows) rows.ShowRow(backlightBox, row, !ready || current[OtherSettings.Away] > 0);
+        }
+        if (crown != null)
+        {
+            crown.Enabled = ready && current[OtherSettings.Crown] >= 0;
+            crown.Index = current[OtherSettings.Crown] == 1 ? 0 : current[OtherSettings.Crown] == 0 ? 1 : -1;
+            crown.Invalidate();
+            rows.ShowSection(crownBox, !ready || current[OtherSettings.Crown] >= 0);
         }
         if (keysBox != null)
         {
+            if (platform != null)
+            {
+                bool has = ready && current[OtherSettings.Platform] >= 0;
+                platform.Items = has ? state.PlatformNames : new[] { "Windows", "macOS" };
+                platform.Enabled = has;
+                platform.Index = has ? current[OtherSettings.Platform] : -1;
+                platform.Invalidate();
+                rows.ShowRow(keysBox, platformRow, !ready || has);
+            }
             if (mediaKeys != null)
             {
                 mediaKeys.Enabled = ready && current[OtherSettings.MediaKeys] >= 0;
@@ -430,7 +726,8 @@ class OtherDevicePage : DevicePage
                 disableToggles[index].Checked = can && (current[OtherSettings.Disabled] & OtherDevice.DisableBits[index]) != 0;
                 rows.ShowRow(keysBox, disableRows[index], !ready || can);
             }
-            rows.ShowSection(keysBox, !ready || current[OtherSettings.MediaKeys] >= 0 || current[OtherSettings.Disabled] >= 0);
+            rows.ShowSection(keysBox, !ready || current[OtherSettings.MediaKeys] >= 0 || current[OtherSettings.Disabled] >= 0
+                || current[OtherSettings.Platform] >= 0);
         }
         if (picture != null)
         {
@@ -440,8 +737,8 @@ class OtherDevicePage : DevicePage
                 picture.SetModel(isoModel);
             }
             // As bright as the level (0 is off); full when the keyboard has no levels.
-            int shownLevel = current[OtherSettings.Level];
-            double brightness = ready && shownLevel >= 0 && state.Levels > 1 ? shownLevel / (double)(state.Levels - 1) : 1;
+            int pictureLevel = current[OtherSettings.Level] >= 0 || !ready ? current[OtherSettings.Level] : state.LevelNow;
+            double brightness = ready && pictureLevel >= 0 && state.Levels > 1 ? pictureLevel / (double)(state.Levels - 1) : 1;
             backlightPicture.Show(ready && current[OtherSettings.Light] == 1, brightness, current[OtherSettings.Effect], pageShown);
         }
         if (hosts != null)
@@ -453,8 +750,33 @@ class OtherDevicePage : DevicePage
             hosts.Index = count > 1 ? state.Host : -1;
             hosts.Invalidate();
         }
+        if (keyAssignments != null)
+        {
+            int count = ready ? Math.Min(MaxKeys, state.Keys.Length) : 0;
+            for (int index = 0; index < MaxKeys; index++) bindingRows.ShowRow(keyAssignmentsBox, keyRows[index], index < count);
+            bindingRows.ShowSection(keyAssignmentsBox, count > 0);
+        }
         foreach (var control in new Control[] { bright, dpi, shift, level }) if (control != null) control.Invalidate();
-        FitBody(rows.Place(Scaled, true));
+        // Bindings is offered once the device has read with something to bind; until then, and without, the screen shows Settings.
+        bool bindable = ready && (RemappableButtons().Length > 0 || (keyAssignments != null && state.Keys.Length > 0));
+        if (!bindable && showingBindings) { showingBindings = false; if (keyAssignments != null) keyAssignments.Recording = -1; }
+        if (viewPick != null)
+        {
+            viewPick.Visible = bindable;
+            viewPick.Index = showingBindings ? 1 : 0;
+            viewPick.Invalidate();
+        }
+        int settingsHeight = rows.Place(Scaled, !showingBindings), bindingsHeight = bindingRows.Place(Scaled, showingBindings);
+        FitBody(showingBindings ? bindingsHeight : settingsHeight);
+        // After the rows are placed: the row a key is recorded in moves its key field there.
+        if (keyAssignments != null)
+        {
+            keyAssignmentsHint.Top = keyAssignmentsHeading.Top;
+            keyAssignmentsHint.Visible = keyAssignmentsHeading.Visible;
+            keyAssignments.Show(ready ? state.Keys.Select(OtherDevice.ButtonName).ToArray() : new string[0],
+                ready ? state.Assigned.Select(OtherDevice.KeyBinding).ToArray() : null, ready && !storingKeys,
+                "Stored on the keyboard, for this computer");
+        }
         loading = false;
     }
 
@@ -487,6 +809,9 @@ class OtherDevicePage : DevicePage
         var preset = OtherDevice.KeepSupported(OtherSettings.FromText(text), state);
         for (int setting = 0; setting < OtherSettings.Count; setting++)
             if (preset[setting] >= 0 && preset[setting] != current[setting] && Remembers(setting)) remembered[setting] = preset[setting];
+        foreach (var pair in preset.Buttons)
+            if (pair.Key == pair.Value) remembered.Buttons.Remove(pair.Key);
+            else remembered.Buttons[pair.Key] = pair.Value;
         current.Merge(preset);
         Changed();
     }
@@ -509,7 +834,8 @@ class OtherDevicePage : DevicePage
     // A refused setting goes back to what the device has, and isn't remembered or sent again.
     void Refused(List<int> refused, OtherSettings device)
     {
-        foreach (var setting in refused) { current[setting] = device[setting]; remembered[setting] = -1; }
+        foreach (var setting in refused) { current.Restore(setting, device); remembered.Forget(setting); }
+        keepsButtons = remembered.Buttons.Count > 0;
         Settings.Set(Remembered, remembered.ToText());
         if (refused.Count == 0) { ClearStatus(); return; }
         RefreshControls();
@@ -527,7 +853,7 @@ class OtherDevicePage : DevicePage
         {
             if (startedAt != sequence) return;
             refused = OtherDevice.Apply(device, at, want, sent);
-            foreach (var setting in refused) want[setting] = before[setting];
+            foreach (var setting in refused) want.Restore(setting, before);
             sent = want;
         }, () => { if (startedAt == sequence && refused != null) Refused(refused, before); });
     }
@@ -541,19 +867,24 @@ class OtherDevicePage : DevicePage
         List<int> refused = null;
         OtherSettings before = null;
         int startedAt = sequence;
+        System.Threading.Interlocked.Increment(ref loadsQueued);
         RunOnDevice(device =>
         {
-            if (releasePending) { releasePending = false; ReleaseIfStopped(device); }
-            read = OtherDevice.Read(device, found);
-            before = read.Set.Clone();
-            var want = read.Set.Clone();
-            want.Merge(OtherDevice.KeepSupported(keep, read));
-            // With Automatic on, the level follows the room's light, so the one remembered from manual mode isn't sent.
-            if (want[OtherSettings.Auto] == 1) want[OtherSettings.Level] = read.Set[OtherSettings.Level];
-            if (want.Same(read.Set)) return;
-            refused = OtherDevice.Apply(device, read, want, read.Set);
-            foreach (var setting in refused) want[setting] = before[setting];
-            read.Set = want;
+            try
+            {
+                if (releasePending) { releasePending = false; ReleaseIfStopped(device); }
+                read = OtherDevice.Read(device, found);
+                before = read.Set.Clone();
+                var want = read.Set.Clone();
+                want.Merge(OtherDevice.KeepSupported(keep, read));
+                // With Automatic on, the level follows the room's light, so the one remembered from manual mode isn't sent.
+                if (want[OtherSettings.Auto] == 1) want[OtherSettings.Level] = read.Set[OtherSettings.Level];
+                if (want.Same(read.Set)) return;
+                refused = OtherDevice.Apply(device, read, want, read.Set);
+                foreach (var setting in refused) want.Restore(setting, before);
+                read.Set = want;
+            }
+            finally { System.Threading.Interlocked.Decrement(ref loadsQueued); }
         }, () =>
         {
             state = read;
@@ -564,6 +895,7 @@ class OtherDevicePage : DevicePage
                 sent = read.Set.Clone();
                 dirty = false;
             }
+            loaded = true;
             RefreshControls();
             Loaded();
             if (refused != null && refused.Count > 0) Refused(refused, before);
@@ -634,8 +966,10 @@ class BacklightPicture : IDisposable
                 if (key >= 0) litAt[key] = seconds;
             }
         var colors = new Color[picture.Count];
+        // A key without a lighting id (the Craft's crown) has no light.
         for (int key = 0; key < colors.Length; key++)
-            colors[key] = Ui.Mix(Theme.KeyOff, Color.White, lit ? brightness * Math.Max(0, Math.Min(1, Factor(key, seconds))) : 0);
+            colors[key] = Ui.Mix(Theme.KeyOff, Color.White,
+                lit && picture.IdOf(key) >= 0 ? brightness * Math.Max(0, Math.Min(1, Factor(key, seconds))) : 0);
         picture.ShowLive(colors, new bool[colors.Length]);
     }
 

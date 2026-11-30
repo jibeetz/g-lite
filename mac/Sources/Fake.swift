@@ -108,11 +108,11 @@ final class FakeG515: Hidpp {
     }
 }
 
-// An MX Master 3S or MX Keys S, depending on the features its FoundDevice lists, for --demo and the self-test (app/Fake.cs,
-// FakeOther).
+// An MX Master 3S or MX Keys S, depending on the features its FoundDevice lists, or a variant from a report (the MX Mechanical Mini,
+// the Craft, the first MX Master), for --demo and the self-test (app/Fake.cs, FakeOther).
 final class FakeOther: Hidpp {
     static let index: [Int: UInt8] = [0x8040: 2, 0x2201: 3, 0x2110: 4, 0x2121: 5, 0x2150: 6, 0x1982: 7, 0x1814: 8, 0x1815: 9, 0x4540: 10,
-                                      0x40A3: 11, 0x4521: 12, 0x1B04: 13]
+                                      0x40A3: 11, 0x4521: 12, 0x1B04: 13, 0x4600: 14, 0x4531: 15, 0x6501: 16, 0x1C00: 17]
     static let names = ["Desk PC", "MacBook"]
     var bright = 100, dpi = 1000, shift = 10, wheel = 0, thumbInvert = 0, level = 3, host = 0, effect = 0, mediaKeys = 1, disabledKeys = 0
     var refuseDpi = false
@@ -120,16 +120,79 @@ final class FakeOther: Hidpp {
     var backlight: [UInt8] = [0x01, 0x1D, 0x3D, 0x03, 0x00, 0x03, 0x06, 0x00, 0x06, 0x00, 0x3C, 0x00, 0x00, 0x00, 0x00, 0x00]
     // A Swiss layout, like the MX Mechanical Mini's report.
     var layoutCode: UInt8 = 0x0D
-    // 0x1B04: five of the MX Mechanical Mini's controls (docs/mx-key-bindings.md), as Logi Options+ left them: F1 (Easy-Switch, not
-    // divertable), F4, F5, Vol- and Page Up, with F4, Vol- and Page Up diverted.
-    static let controlIds = [0x00D1, 0x00E2, 0x00E3, 0x00E8, 0x011A]
-    static let controlFlags: [UInt8] = [0x0A, 0x3A, 0x3A, 0x34, 0x30]
+    // 0x1B04's fn 1 rows: five of the MX Mechanical Mini's controls (docs/mx-key-bindings.md), as Logi Options+ left them: F1
+    // (Easy-Switch, not divertable), F4, F5, Vol- and Page Up, with F4, Vol- and Page Up diverted. remaps holds what fn 3 remapped
+    // each to (0: itself).
+    var controls: [[UInt8]] = zip([0x00D1, 0x00E2, 0x00E3, 0x00E8, 0x011A], [0x0A, 0x3A, 0x3A, 0x34, 0x30] as [UInt8])
+        .map { [UInt8($0 >> 8), UInt8($0 & 0xFF), 0, 0, $1, 0, 0, 0, 0x04] }
     var reporting: [UInt8] = [0x00, 0x01, 0x00, 0x01, 0x01]
+    var remaps = [Int](repeating: 0, count: 5)
+    // 0x6501: natural scrolling (gesture 45, on) and the thumb wheel (gesture 46, on, divertable), as Solaar's dump of an MX Master
+    // lists them; a bit each in fn 1 (on) and fn 3 (diverted).
+    var gestureBits: UInt8 = 0x03, divertedGestures: UInt8 = 0
+    var wheelMode: UInt8 = 2
+    // 0x1982 fn 2 b0, the backlight's levels.
+    var levels: UInt8 = 8
+    // 0x1C00: a key each, with what fn 3 reads for it from b3: action, code (2 bytes), modifiers, status (bit 0: changed).
+    var persistentKeys: [Int] = []
+    var persistent: [[UInt8]] = []
+    private var persistentDefaults: [[UInt8]] = []
+    // The Craft's crown, reporting natively (2: diverted to software, as Logi Options+ leaves it) with its ratchet on; and its layout
+    // for each computer (0x4531: Windows, macOS, iOS, as in Solaar issue #1644).
+    var crownReporting: UInt8 = 1, crownRatchet: UInt8 = 2
+    var platforms: [UInt8] = [0, 0, 0]
 
     init() { super.init(fake: 0xFF) }
 
+    // The first MX Master's eight controls and how they report, from its report (docs/reports/mxmaster-4069.txt): Logi Options+ left
+    // Back, Forward, the gesture button (raw XY too) and the wheel mode button diverted.
+    static func firstMxMaster() -> FakeOther {
+        let device = FakeOther()
+        device.controls = ["005000380100010100", "005100390100010100", "0052003A3100030701", "0053003C3100020301",
+                           "0056003E3100020301", "00C300A93100030701", "00C4009D3100030701", "00D700B4A000040003"].map(Backups.bytes)
+        device.reporting = [0x00, 0x00, 0x00, 0x01, 0x01, 0x11, 0x01, 0x00]
+        device.remaps = [Int](repeating: 0, count: 8)
+        return device
+    }
+
+    // The Craft (docs/reports/craft-4066.txt): its 24 controls and how they report, Logi Options+ having diverted all 17 keys but the
+    // backlight's two; its backlight only on and off; and 0x1C00's 17 keys, in 0x1B04's order (Solaar's dump of a Craft lists the
+    // same). What fn 3 reads for a key no one changed isn't in a report: these are what Logi Options+ shows the keys doing on Windows.
+    static func craftKeyboard() -> FakeOther {
+        let device = FakeOther()
+        device.controls = [
+            "00D100AE6400000000", "00D200AF6400000000", "00D300B06400000000", "00C700A37A01000000", "00C800A47A02000000",
+            "00E000BF7A03000000", "00E100C07A04000000", "006E00437A05000000", "00E200C17A06000000", "00E300C27A07000000",
+            "00E400067A08000000", "00E500047A09000000", "00E600057A0A000000", "00E700037A0B000000", "00E800027A0C000000",
+            "00E900017400000000", "000A000A7400000000", "00BF009B7400000000", "00EA00C37400000000", "006F00447400000000",
+            "00EC00B86400000000", "00EB00B66400000000", "00DE00620200000000", "003400620400000000",
+        ].map(Backups.bytes)
+        device.reporting = (0..<24).map { $0 >= 3 && $0 < 20 && $0 != 8 && $0 != 9 ? 1 : 0 }
+        device.remaps = [Int](repeating: 0, count: 24)
+        device.backlight = [0x01, 0x01, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        device.levels = 16
+        device.level = 9
+        device.persistentKeys = [0xC7, 0xC8, 0xE0, 0xE1, 0x6E, 0xE2, 0xE3, 0xE4, 0xE5, 0xE6, 0xE7, 0xE8, 0xE9, 0x0A, 0xBF, 0xEA, 0x6F]
+        // Brightness, Task View (Win+Tab), Action Center (Win+A), Show desktop (Win+D), the backlight (the keyboard's own), the media
+        // keys, Calculator, Print Screen, the context menu key, Lock (Win+L).
+        device.persistentDefaults = ["0700700000", "07006F0000", "01002B0800", "0100040800", "0100070800", "0800010000", "0800020000",
+                                     "0700B60000", "0700CD0000", "0700B50000", "0700E20000", "0700EA0000", "0700E90000", "0701920000",
+                                     "0100460000", "0100650000", "01000F0800"].map(Backups.bytes)
+        device.persistent = device.persistentDefaults
+        return device
+    }
+
+    static func craft() -> FoundDevice {
+        let device = FoundDevice()
+        device.key = "demo|craft"; device.name = "Craft Advanced Keyboard"; device.kind = "keyboard"; device.link = "Unifying"
+        device.index = 1; device.wirelessId = 0x4066; device.battery = 90; device.firmware = "MPK 07.01, build 0015"
+        device.features = [0x0001, 0x0003, 0x0005, 0x1000, 0x1814, 0x1815, 0x1982, 0x1B04, 0x1C00, 0x40A3, 0x4521, 0x4531, 0x4600]
+        return device
+    }
+
     // The MX Mechanical Mini on firmware 72.03 (v3), from its report: manual, level 7, the seven effects, fading after 10 min.
     static func make(_ found: FoundDevice) -> FakeOther {
+        if OtherDevice.picture(found) == "craft.json" { return craftKeyboard() }
         let device = FakeOther()
         if OtherDevice.picture(found) != "mx-mechanical-mini.json" { return device }
         device.backlight = [0x01, 0x1D, 0x3D, 0x7F, 0x00, 0x07, 0x78, 0x00, 0x78, 0x00, 0x78, 0x00, 0, 0, 0, 0]
@@ -181,8 +244,15 @@ final class FakeOther: Hidpp {
             if fn == 3 && refuseDpi { throw GLiteError.hidpp(5, "refused") }
             if fn == 3 { dpi = Int(padded[1]) << 8 | Int(padded[2]) }
         case 0x2110:
+            if fn == 1 && padded[0] != 0 { wheelMode = padded[0] }
             if fn == 1 && padded[1] != 0 { shift = Int(padded[1]) }
-            reply[0] = 2; reply[1] = UInt8(shift); reply[2] = 10
+            reply[0] = wheelMode; reply[1] = UInt8(shift); reply[2] = 10
+        case 0x6501:
+            if fn == 0 && padded[1] == 0 { reply.replaceSubrange(0...4, with: [0xA1, 45, 0xA3, 46, 0x01]) }
+            if fn == 2 { gestureBits = gestureBits & ~padded[2] | padded[3] & padded[2] }
+            if fn == 4 { divertedGestures = divertedGestures & ~padded[2] | padded[3] & padded[2] }
+            if fn == 1 || fn == 2 { reply[0] = gestureBits }
+            if fn == 3 || fn == 4 { reply[0] = divertedGestures }
         case 0x2121:
             if fn == 0 { reply[0] = 15; reply[1] = 0x0C; reply[2] = 24; reply[3] = 26 }
             if fn == 2 { wheel = Int(padded[0]) }
@@ -199,7 +269,7 @@ final class FakeOther: Hidpp {
                 if padded[1] >> 3 & 3 == 3 { level = Int(padded[3]) }
             }
             if fn == 2 {
-                reply[0] = 8; reply[1] = UInt8(level)
+                reply[0] = levels; reply[1] = UInt8(level)
                 reply[2] = backlight[0] & 1 == 0 ? 0 : backlight[1] >> 3 & 3 == 1 ? 2 : 5
                 reply[3] = UInt8(effect)
             }
@@ -209,17 +279,38 @@ final class FakeOther: Hidpp {
             if fn == 1 { mediaKeys = Int(padded[1]) }
             reply[0] = padded[0]; reply[1] = UInt8(mediaKeys); reply[2] = 1; reply[3] = 1
         case 0x1B04:
-            if fn == 0 { reply[0] = UInt8(FakeOther.controlIds.count); break }
-            guard let control = fn == 1 ? Int(padded[0]) : FakeOther.controlIds.firstIndex(of: Int(padded[0]) << 8 | Int(padded[1])) else { break }
-            reply[0] = UInt8(FakeOther.controlIds[control] >> 8); reply[1] = UInt8(FakeOther.controlIds[control] & 0xFF)
-            if fn == 1 { reply[4] = FakeOther.controlFlags[control]; reply[8] = 0x04 }
+            if fn == 0 { reply[0] = UInt8(controls.count); break }
+            guard let control = fn == 1 ? Int(padded[0]) : controls.firstIndex(where: { $0[0] == padded[0] && $0[1] == padded[1] }) else { break }
+            if fn == 1 { reply.replaceSubrange(0..<controls[control].count, with: controls[control]); break }
+            reply[0] = controls[control][0]; reply[1] = controls[control][1]
+            if fn == 3 && (padded[3] != 0 || padded[4] != 0) { remaps[control] = Int(padded[3]) << 8 | Int(padded[4]) }
             // fn 3: each flag (bits 0, 2, 4, 6) changes only with its valid bit, one above.
             if fn == 3 {
                 for flag in [0x01, 0x04, 0x10, 0x40] where Int(padded[2]) & flag << 1 != 0 {
                     reporting[control] = UInt8(Int(reporting[control]) & ~flag | Int(padded[2]) & flag)
                 }
             }
-            if fn == 2 || fn == 3 { reply[2] = reporting[control]; reply[3] = reply[0]; reply[4] = reply[1] }
+            let remap = remaps[control] != 0 ? remaps[control] : Int(reply[0]) << 8 | Int(reply[1])
+            if fn == 2 || fn == 3 { reply[2] = reporting[control]; reply[3] = UInt8(remap >> 8); reply[4] = UInt8(remap & 0xFF) }
+        case 0x4600:
+            if fn == 2 && padded[0] != 0 { crownReporting = padded[0] }
+            if fn == 2 && padded[1] != 0 { crownRatchet = padded[1] }
+            if fn == 0 { reply[0] = 0x07; reply[1] = 0x0F; reply[3] = 24; reply[5] = 24 }
+            if fn == 1 { reply[0] = crownReporting; reply[1] = crownRatchet; reply[2] = 0x40 }
+        case 0x4531:
+            if fn == 0 { reply.replaceSubrange(0...6, with: [0x03, 0, 3, 3, 3, UInt8(host), platforms[host]]) }
+            if fn == 1 { reply[0] = padded[0]; reply[1] = padded[0]; reply[2] = [0x01, 0x20, 0x40][Int(padded[0])] }
+            if fn == 3 { platforms[Int(padded[0])] = padded[1] }
+            if fn == 2 || fn == 3 { reply[0] = padded[0]; reply[2] = platforms[Int(padded[0])]; reply[3] = 3 }
+        case 0x1C00:
+            // fn 0: keys and consumer codes (0x0041), as Solaar's settings take the Craft's.
+            if fn == 0 { reply[1] = 0x41; break }
+            if fn == 1 { reply[0] = UInt8(persistentKeys.count); reply[1] = 3; break }
+            if fn == 2 { reply[1] = UInt8(persistentKeys[Int(padded[0])]); break }
+            guard let key = persistentKeys.firstIndex(of: Int(padded[0]) << 8 | Int(padded[1])) else { throw GLiteError.hidpp(2, "invalid argument") }
+            if fn == 4 { persistent[key] = [padded[3], padded[4], padded[5], padded[6], 1] }
+            if fn == 5 { persistent[key] = persistentDefaults[key] }
+            if fn == 3 { reply[0] = padded[0]; reply[1] = padded[1]; reply[2] = padded[2]; reply.replaceSubrange(3..<8, with: persistent[key]) }
         case 0x4521:
             if fn == 2 { disabledKeys = Int(padded[0]) }
             reply[0] = UInt8(fn == 0 ? 0x1D : disabledKeys)
@@ -250,6 +341,38 @@ final class FakeMouse: Hidpp {
     var info = "0103010501081000ff0a04"
     var wheel = false, wide = false, hiddenLight = false
     var wheelMode: UInt8 = 0
+    // The original G502's 0x1300: its three LEDs' info replies, the software control and the logo's state as set last.
+    var leds = false
+    var ledControl: UInt8 = 0
+    var logoState = Backups.bytes("02800000FF")
+    // 0x8100 fn 2: 1 onboard, 2 host (run from the PC, as G HUB leaves it).
+    var mode: UInt8 = 1
+    // The startup effect and the demo at startup (StartupEffect): advertised in 0x8070's nvCapabilities (ledStartup), or with rgb on a
+    // 0x8071 at index 11 (the G203 LIGHTSYNC's lights, per lghub-linux); 1 on, 2 off, and the colours a set must send back as read.
+    // That 0x8071 has one cluster with g203-led's effects in its order and takes fn 5 and fn 1 (control, cluster); with strip, a 0x8081
+    // at index 12 lists LEDs 1 to 3 and takes their colours (ledColors, frames). From app/Fake.cs.
+    var ledStartup = false, rgb = false, strip = false
+    var control: UInt8 = 0
+    var cluster: [UInt8]?
+    var ledColors: [Int: Int] = [:]
+    var frames = 0
+    static let rgbEffects: [UInt8] = [0x00, 0x01, 0x03, 0x04, 0x0A]
+    var startupState: UInt8 = 1, demoState: UInt8 = 1
+    var startupColors = Backups.bytes("FF00000000FF")
+
+    private func powerOn(_ setting: Int, _ parameters: [UInt8], set: Bool) throws -> [UInt8] {
+        guard setting == StartupEffect.effect || setting == StartupEffect.demo else { throw GLiteError.hidpp(2, "HID++ error 0x02") }
+        if set && setting == StartupEffect.effect { startupState = parameters[0] }
+        if set && setting == StartupEffect.demo { demoState = parameters[0] }
+        if set && setting == StartupEffect.effect && parameters.count > 1 { startupColors = Array(parameters.dropFirst().prefix(6)) }
+        return setting == StartupEffect.effect ? [startupState] + startupColors : [demoState] + [UInt8](repeating: 0, count: 6)
+    }
+
+    // The G203s (docs/startup-effect.md): the first one (C084) with its light on 0x8070, the LIGHTSYNC (C092) with its lights on 0x8071
+    // only, each advertising the startup effect and the demo at startup. Neither has been read: the rest is the default fake's.
+    static func g203() -> FakeMouse { let mouse = FakeMouse(); mouse.zoneCount = 1; mouse.ledStartup = true; return mouse }
+    static func g203Lightsync() -> FakeMouse { let mouse = FakeMouse(); mouse.zoneCount = 0; mouse.rgb = true; mouse.strip = true; return mouse }
+
     var zones: [[UInt8]] = [[UInt8](repeating: 0, count: 12), [UInt8](repeating: 0, count: 12)]
     var sectors: [Int: [UInt8]] = [:]
     static let ids: [UInt8] = [0x00, 0x01, 0x03, 0x0A]
@@ -357,16 +480,57 @@ final class FakeMouse: Hidpp {
         return mouse
     }
 
+    // A profile turned off in the directory, which a G Pro Wireless refuses to run.
+    private func off(_ sector: Int) -> Bool {
+        let directory = sectors[0x0000] ?? []
+        var i = 0
+        while 4 * i + 3 < directory.count && directory[4 * i] != 0xFF {
+            if Int(directory[4 * i]) << 8 | Int(directory[4 * i + 1]) == sector { return directory[4 * i + 2] == 0 }
+            i += 1
+        }
+        return false
+    }
+
+    // A G Pro Wireless as G HUB left it: five profiles in the directory, only the first on, 2 to 5 G HUB's defaults. The 0x8100 fn 0
+    // reply, the directory, the profiles and the factory profile are from docs/reports/gprowireless-4079.txt (app/Fake.cs).
+    static func proWireless() -> FakeMouse {
+        let mouse = FakeMouse()
+        mouse.info = "0103010501081000FF0A04"; mouse.dpi = 2000; mouse.stage = 2
+        mouse.sectors[0x0000] = Backups.bytes("000101FF000200FF000300FF000400FF000500FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF4037")
+        mouse.sectors[0x0001] = Backups.bytes("01020090012003D007800C0019FFFFFFFF00FFFFFFFFFFFFFFFFFFFFFFFFFFFF8001000180010002800100048001000880010010900500008001000880010010FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF440065006600610075006C00740000000000000000000000000000000000000000000000000000000000000000000000017F7F7F00000000000000017F7F7F00000000000000FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF30BA")
+        for sector in 2...5 { mouse.sectors[sector] = Backups.bytes("010100900120034006800C0019FFFFFFFF000100FFFFFFFFFFFFFFFFFFFFFFFF8001000180010002800100048001000880010010900500008001000880010010FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF8001000180010002800100048001000880010010900500008001000880010010FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF0300000000001F400000000300000000001F40000000FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFAE6E") }
+        mouse.sectors[0x0101] = Backups.bytes("010100900120034006800C0019FFFFFFFF00FFFFFFFFFFFFFFFFFFFFFFFFFFFF8001000180010002800100048001000880010010900500008001000880010010FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF0300000000001F400000000300000000001F40000000FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF")
+        return mouse
+    }
+
+    // The original G502 (Proteus Core, C07D), wired: profile format 1, three profiles of 256 bytes, 11 buttons and no 0x8070 (its
+    // lights are 0x1300). The 0x8100 fn 0 reply, the directory, the three profiles and their factory copies are from
+    // docs/reports/g502-c07d.txt (app/Fake.cs).
+    static func proteusCore() -> FakeMouse {
+        let mouse = FakeMouse()
+        mouse.info = "01010103030B1001000A01"; mouse.zoneCount = 0; mouse.dpi = 2400; mouse.stage = 1; mouse.leds = true
+        mouse.sectors[0x0000] = Backups.bytes("000101000002010000030100FFFF0000FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFDA84")
+        mouse.sectors[0x0001] = Backups.bytes("010100B0046009800C00190000FFFFFFFF00FFFFFFFFFFFFFFFFFFFFFFFFFFFF80010001800100028001000480010008800100109007FFFF9004FFFF9003FFFF900AFFFF9002FFFF9001FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF80010001800100028001000480010008800100109007FFFF9004FFFF9003FFFF900AFFFF9002FFFF9001FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF500072006F00660069006C00200031000000000000000000000000000000000000000000000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFC775")
+        mouse.sectors[0x0002] = Backups.bytes("01020090012003400660090000FFFFFFFF00FFFFFFFFFFFFFFFFFFFFFFFFFFFF80010001800100028001000480010008800100109007FFFF9004FFFF9003FFFF900AFFFF9002FFFF9001FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF80010001800100028001000480010008800100109007FFFF9004FFFF9003FFFF900AFFFF9002FFFF9001FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF500072006F00660069006C00200032000000000000000000000000000000000000000000000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFD6F")
+        mouse.sectors[0x0003] = Backups.bytes("010000EE1B60220A288E2B0000FFFFFFFF000400FFFFFFFFFFFFFFFFFFFFFFFF8001000180010002800100048001000880010010900BFFFF8002010680020119900AFFFF9002FFFF9001FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF8001000180010002800201178002013D80020317FFFFFFFF8002011B8002011D800201278002012B8002032BFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF500072006F00660069006C00200033000000000000000000000000000000000000000000000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF5E7E")
+        mouse.sectors[0x0101] = Backups.bytes("010100B0046009800C00190000FFFFFFFF00FFFFFFFFFFFFFFFFFFFFFFFFFFFF80010001800100028001000480010008800100109007FFFF9004FFFF9003FFFF900AFFFF9002FFFF9001FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF")
+        mouse.sectors[0x0102] = Backups.bytes("01020090012003400660090000FFFFFFFF00FFFFFFFFFFFFFFFFFFFFFFFFFFFF80010001800100028001000480010008800100109007FFFF9004FFFF9003FFFF900AFFFF9002FFFF9001FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF")
+        mouse.sectors[0x0103] = Backups.bytes("02000060090000000000000000FFFFFFFF00FFFFFFFFFFFFFFFFFFFFFFFFFFFF8001000180010002800100048001000880010010900BFFFF8002010680020119900AFFFF9002FFFF9001FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF8001000180010002800201178002013D80020317FFFFFFFF8002011B8002011D800201278002012B8002032BFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF")
+        return mouse
+    }
+
     // Each demo mouse its variant, as app/Fake.cs's For picks them.
     static func forDevice(_ found: FoundDevice) -> FakeMouse {
         if found.has(0x2202) { return found.wirelessId == 0x40B8 ? dex() : proX2() }
         if found.models.contains("C08B") { return hero() }
+        if found.isOriginalG502 { return proteusCore() }
         switch found.wirelessId {
         case 0x407F: return g502()
         case 0x4074: return g305()
+        case 0x4079: return proWireless()
         case 0x4093: return superlight()
         case 0x4099: return g502XPlus()
-        default: return FakeMouse()
+        default: return found.models.contains("C084") ? g203() : found.models.contains("C092") ? g203Lightsync() : FakeMouse()
         }
     }
 
@@ -388,7 +552,8 @@ final class FakeMouse: Hidpp {
         switch featureIndex {
         case 0:
             let id = readUInt16(0)
-            reply[0] = id == 0x2201 ? 1 : id == 0x8060 ? 2 : id == 0x8070 ? 3 : id == 0x8100 ? 4 : id == 0x2121 && wheel ? 5 : 0
+            reply[0] = id == 0x2201 ? 1 : id == 0x8060 ? 2 : id == 0x8070 ? 3 : id == 0x8100 ? 4 : id == 0x2121 && wheel ? 5
+                : id == 0x1300 && leds ? 10 : id == 0x8071 && rgb ? 11 : id == 0x8081 && strip ? 12 : 0
             if wide { reply[0] = id == 0x2202 ? 6 : id == 0x8061 ? 7 : id == 0x8100 ? 4 : 0 }
             if hiddenLight && id == 0x8070 { reply[1] = 0x60 }
         case 6:
@@ -406,6 +571,19 @@ final class FakeMouse: Hidpp {
             if fn == 1 { reply[1] = 0x7F }
             if fn == 2 { reply[0] = UInt8(padded[0] == 1 ? rate : 0) }
             if fn == 3 { throw GLiteError.hidpp(5, "HID++ error 0x05") }
+        case 10:
+            if fn == 0 { reply[0] = 3 }
+            if fn == 1 {
+                if padded[0] > 2 { throw GLiteError.hidpp(2, "HID++ error 0x02") }
+                let info = Backups.bytes(["000203000307", "010303000300", "020401008000"][Int(padded[0])])
+                reply.replaceSubrange(0..<info.count, with: info)
+            }
+            if fn == 2 { reply[0] = ledControl }
+            if fn == 3 { ledControl = padded[0] }
+            if fn == 5 {
+                if ledControl != 1 || padded[0] != 2 || padded[1] != 0 || padded[2] != 0x80 { throw GLiteError.hidpp(2, "HID++ error 0x02") }
+                logoState = Array(padded.prefix(7))
+            }
         case 1:
             if fn == 1 { reply.replaceSubrange(0..<7, with: Backups.bytes("000064e0326400")) }
             if fn == 2 { reply[1] = UInt8(dpi >> 8); reply[2] = UInt8(dpi & 0xFF); reply[3] = 0x03; reply[4] = 0x20 }
@@ -414,8 +592,33 @@ final class FakeMouse: Hidpp {
             if fn == 0 { reply[0] = 0x8B }
             if fn == 1 { reply[0] = UInt8(rate) }
             if fn == 2 { throw GLiteError.hidpp(5, "HID++ error 0x05") }
+        case 11:
+            if fn == 0 && padded[0] == 0xFF { reply.replaceSubrange(0..<7, with: Backups.bytes("FF000100050002")) }
+            else if fn == 0 {
+                if padded[0] > 0 || (padded[1] != 0xFF && Int(padded[1]) >= FakeMouse.rgbEffects.count) { throw GLiteError.hidpp(2, "HID++ error 0x02") }
+                reply[0] = padded[0]; reply[1] = padded[1]
+                if padded[1] == 0xFF { reply[3] = 0x01; reply[4] = UInt8(FakeMouse.rgbEffects.count) } else { reply[3] = FakeMouse.rgbEffects[Int(padded[1])] }
+            }
+            if fn == 1 {
+                if control == 0 { throw GLiteError.hidpp(5, "HID++ error 0x05") }
+                cluster = Array(padded.prefix(13))
+            }
+            if fn == 5 { control = padded[1] }
+            if fn == 3 {
+                let answer = try powerOn(readUInt16(1), Array(padded[3...]), set: padded[0] == 1)
+                reply.replaceSubrange(0..<3 + answer.count, with: Array(padded.prefix(3)) + answer)
+            }
+        case 12:
+            if fn == 0 { reply[2] = padded[1] == 0 ? 0x0E : 0x00 }
+            if fn == 1 { for entry in stride(from: 0, to: 16, by: 4) { ledColors[Int(padded[entry])] = Int(padded[entry + 1]) << 16 | Int(padded[entry + 2]) << 8 | Int(padded[entry + 3]) } }
+            if fn == 7 { frames += 1 }
         case 3:
-            if fn == 0 { reply[0] = UInt8(zoneCount) }
+            if fn == 0 { reply[0] = UInt8(zoneCount); reply[2] = ledStartup ? 0x05 : 0x00 }
+            if fn == 4 || fn == 5 {
+                if !ledStartup { throw GLiteError.hidpp(7, "HID++ error 0x07") }
+                let answer = try powerOn(readUInt16(0), [padded[2]], set: fn == 5)
+                reply[0] = padded[0]; reply[1] = padded[1]; reply[2] = answer[0]
+            }
             if fn == 1 { reply[0] = padded[0]; reply[2] = padded[0] + 1; reply[3] = 4 }
             if fn == 2 {
                 if Int(padded[1]) >= FakeMouse.ids.count { throw GLiteError.hidpp(2, "invalid argument") }
@@ -424,8 +627,10 @@ final class FakeMouse: Hidpp {
             if fn == 3 { zones[Int(padded[0])] = Array(padded.prefix(12)) }
         case 4:
             if fn == 0 { let bytes = Backups.bytes(info); reply.replaceSubrange(0..<bytes.count, with: bytes) }
-            if fn == 2 { reply[0] = 1 }
+            if fn == 1 { mode = padded[0] }
+            if fn == 2 { reply[0] = mode }
             if fn == 3 {
+                if off(readUInt16(0)) { throw GLiteError.hidpp(2, "HID++ error 0x02") }
                 let profile = sectors[readUInt16(0)]!
                 current = readUInt16(0)
                 reloads += 1
@@ -591,6 +796,7 @@ final class FakeSpeaker: Hidpp {
     static let effects: [UInt8] = [0x00, 0x01, 0x03, 0x07, 0x0A]
     var live: [[UInt8]] = [[UInt8]](repeating: [], count: 6)
     var count = 4, g213 = false, g413 = false, perKey = false
+    var startupState: UInt8 = 1
     // 0x8080: colours by USB usage as fn 3 left them, and the frames fn 5 showed.
     var keyColors: [Int: Int] = [:], frames = 0
     var gameKeys = Set<Int>()
@@ -660,6 +866,10 @@ final class FakeSpeaker: Hidpp {
         case 3:
             if zone >= count || Int(padded[1]) >= zoneEffects(zone).count { throw GLiteError.hidpp(2, "invalid argument") }
             live[zone] = Array(padded.prefix(12))
+        // The G413's startup effect (its fn 0 advertises it): fn 4 reads it, fn 5 sets it, 1 on, 2 off (docs/G413.md).
+        case 4 where g413, 5 where g413:
+            if fn == 5 { startupState = padded[2] }
+            reply[0] = 0x00; reply[1] = 0x01; reply[2] = startupState
         default: break
         }
         return reply
@@ -803,6 +1013,20 @@ final class FakeG510: Hidpp {
         let device = FoundDevice()
         device.key = "demo|g510"; device.name = "G510s Gaming Keyboard"; device.kind = "keyboard"; device.link = "USB"
         device.plainHid = true; device.hasVendorCollection = true; device.models = "USB C22E"; device.usbId = 0xC22E
+        return device
+    }
+
+    // A G19 with the feature reports G19Control read on one (app/Fake.cs, FakeG510.G19; docs/G19.md): M1 lit in 05, the colour in 07.
+    static func g19() -> FakeG510 {
+        let keyboard = FakeG510()
+        keyboard.features = [0x05: [0x05, 0x80], 0x07: [0x07, 0xFF, 0x00, 0xFF]]
+        return keyboard
+    }
+
+    static func foundG19() -> FoundDevice {
+        let device = FoundDevice()
+        device.key = "demo|g19"; device.name = "G19 Gaming Keyboard"; device.kind = "keyboard"; device.link = "USB"
+        device.plainHid = true; device.hasVendorCollection = true; device.models = "USB C229"; device.usbId = 0xC229
         return device
     }
 

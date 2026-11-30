@@ -631,8 +631,12 @@ extension InfoPage { @objc fileprivate func scanAgain() { rescan() } }
 
 final class SettingsPage: NSViewController {
     private let runAtLogin = Ui.toggle()
+    private let logging = Ui.toggle()
 
     override func loadView() {
+        logging.target = self
+        logging.action = #selector(toggleLogging)
+        logging.state = Log.on ? .on : .off
         runAtLogin.target = self
         runAtLogin.action = #selector(toggleLogin)
         runAtLogin.state = LoginItem.on ? .on : .off
@@ -642,6 +646,7 @@ final class SettingsPage: NSViewController {
         let place = Settings.folder.path.replacingOccurrences(of: NSHomeDirectory(), with: "~")
         view = Rows.page(header: PageHeader("Settings"), sticky: nil, sections: [
             Rows.section("Startup", [Rows.row("Run at login", "Starts in the menu bar when you log in, without its window", runAtLogin)]),
+            Rows.section("Logs", [Rows.row("Enable logging", "", logging)]),
             Rows.section("About", [Rows.row("Version \(App.version)", "G-Lite for Mac", NSView()),
                                    Rows.row("Settings folder", "Settings, the log and backups, in " + place, folder)]),
         ], status: nil, buttons: [])
@@ -651,6 +656,8 @@ final class SettingsPage: NSViewController {
         LoginItem.on = runAtLogin.state == .on
         runAtLogin.state = LoginItem.on ? .on : .off
     }
+
+    @objc private func toggleLogging() { Log.on = logging.state == .on }
 
     @objc private func showFolder() { NSWorkspace.shared.activateFileViewerSelecting([Settings.location]) }
 }
@@ -729,4 +736,54 @@ final class LogsPage: NSViewController {
 
     @objc private func clearLog() { Log.clear(); size = -1; render() }
     @objc private func showFile() { NSWorkspace.shared.activateFileViewerSelecting([Log.file]) }
+}
+
+// G HUB and Logitech Gaming Software, which put a device with onboard profiles in host mode while they run it (app/Services.cs,
+// LogitechSoftware). The Mac has no Services box to stop them: they're only looked for, to say so on the status line and in reports.
+enum LogitechSoftware {
+    static let ghub = "G HUB", lgs = "Logitech Gaming Software"
+    private static let programs = [(ghub, "lghub"), (lgs, "logitech gaming software"), ("Logi Options+", "logioptionsplus")]
+
+    // The software with a program running, an updater left out (it runs on its own and drives no device); none for a demo device,
+    // which mustn't look at this Mac's software.
+    // shortcut: matches the programs' paths by name through ps; Windows also knows their services.
+    static func running(for device: FoundDevice) -> [String] {
+        if device.key.hasPrefix("demo|") { return [] }
+        let list = Process(), pipe = Pipe()
+        list.executableURL = URL(fileURLWithPath: "/bin/ps")
+        list.arguments = ["-axo", "comm="]
+        list.standardOutput = pipe
+        guard (try? list.run()) != nil else { return [] }
+        let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).lowercased()
+        list.waitUntilExit()
+        let paths = output.components(separatedBy: "\n").filter { !$0.contains("updater") }
+        return programs.filter { program in paths.contains { $0.contains(program.1) } }.map { $0.0 }
+    }
+
+    static func runningHosts(for device: FoundDevice) -> [String] { running(for: device).filter { $0 == ghub || $0 == lgs } }
+}
+
+// Host mode (app/Pages.cs, LeaveHostMode): G HUB and LGS run a device from the computer (0x8100 fn 2 answers 2, not 1) and leave it
+// there when they end, its onboard profiles, DPI stages and M keys ignored (seen on a G Pro Wireless and a G815).
+extension DevicePage {
+    // On the work queue, for a device read in host mode: back to its onboard profiles (fn 1 01, its memory untouched), unless G HUB or
+    // LGS runs and would take it again. Whether it was sent and taken, and those running; a device that refuses it stays in host mode.
+    func leaveHostMode(_ hidpp: Hidpp) -> (switched: Bool, running: [String]) {
+        let running = LogitechSoftware.runningHosts(for: device)
+        if !running.isEmpty { return (false, running) }
+        do { try hidpp.call(try hidpp.featureIndex(0x8100), 1, [1]) } catch {
+            Log.add(device.shortName, "error", "In host mode, and it refused to go back to its onboard profiles: \(error)")
+            return (false, running)
+        }
+        Log.add(device.shortName, "found", "in host mode with neither G HUB nor LGS running: back on its onboard profiles")
+        return (true, running)
+    }
+
+    static let stillHost = "In software mode: it runs from the computer, not its onboard profiles."
+    static let backOnboard = "Back on its onboard profiles: it was left in software mode."
+
+    // While G HUB or LGS runs the device. Windows adds a Stop button; on the Mac they're quit by hand.
+    static func hostModeText(_ running: [String], _ noun: String) -> String {
+        "In software mode: " + running.joined(separator: " and ") + " runs the \(noun), not its onboard profiles. Quit it to save."
+    }
 }

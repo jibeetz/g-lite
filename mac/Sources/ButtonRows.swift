@@ -49,10 +49,9 @@ final class ButtonRows: NSStackView {
                 return popup
             }
             rows = (0..<count).map { Rows.row(names[$0], "", popups[$0]) }
-            for (index, row) in rows.enumerated() {
+            for row in rows {
                 addArrangedSubview(row)
                 row.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
-                row.ruled = index > 0
             }
             described = [Bool](repeating: false, count: count)
         }
@@ -68,11 +67,10 @@ final class ButtonRows: NSStackView {
             popup.isEnabled = editable && recording < 0
             rows[index].title.stringValue = names[index]
             rows[index].title.textColor = index == pressed ? .controlAccentColor : .labelColor
-            rows[index].title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: index == pressed ? .bold : .medium)
+            rows[index].title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: index == pressed ? .bold : .regular)
         }
         hint.stringValue = recording >= 0 ? "Press the keys for \(names[recording]), or Esc to cancel." : note
         hintHolder.isHidden = hint.stringValue.isEmpty
-        if let first = rows.first { first.ruled = !hintHolder.isHidden }
     }
 
     private func redraw() { show(names: names, bindings: bindings, editable: editable, pressed: pressed, note: note) }
@@ -108,5 +106,73 @@ final class ButtonRows: NSStackView {
         if let monitor = keyMonitor { NSEvent.removeMonitor(monitor) }
         keyMonitor = nil
         recording = -1
+    }
+}
+
+// Sends a binding as input, for keys the device can't act on itself (the G510's and G19's G keys; app/Buttons.cs, BindingInput): down
+// when the key goes down, up when it comes up. Clicks, keystrokes (with Ctrl, Shift, Alt as Option and Win as Command) and the media
+// keys; anything else does nothing (acts is false). Posting needs the Accessibility permission: without it macOS drops the events.
+enum BindingInput {
+    // In the events' source user data, so FunctionKeyGuard lets G-Lite's own keys pass.
+    static let marker: Int64 = 0x474C
+    // Ctrl, Shift, Alt and Win (the binding's modifier bits; the right-hand ones are bits 4 to 7) as kVK_ codes and flags.
+    private static let modifierKeys: [CGKeyCode] = [0x3B, 0x38, 0x3A, 0x37]
+    private static let modifierFlags: [CGEventFlags] = [.maskControl, .maskShift, .maskAlternate, .maskCommand]
+    // The media keys' consumer usages and their NX_KEYTYPE codes: play, next, previous, volume up and down, mute.
+    private static let mediaKeys: [Int: Int] = [0xCD: 16, 0xB5: 17, 0xB6: 18, 0xE9: 0, 0xEA: 1, 0xE2: 7]
+    private static let keyCodes = Dictionary(KeyPresses.usages.map { ($0.value, $0.key) }, uniquingKeysWith: { first, _ in first })
+
+    static func acts(_ binding: [UInt8]?) -> Bool {
+        guard let binding = binding, binding.count >= 4, binding[0] == 0x80 else { return false }
+        if binding[1] == 0x01 { return binding[3] & 0x1F != 0 }
+        if binding[1] == 0x02 { return keyCodes[Int(binding[3])] != nil || (binding[3] == 0 && binding[2] != 0) }
+        return binding[1] == 0x03 && mediaKeys[Int(binding[2]) << 8 | Int(binding[3])] != nil
+    }
+
+    // Whether macOS lets G-Lite post events; prompt asks for the permission (System Settings opens on it).
+    static func allowed(prompt: Bool) -> Bool {
+        AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: prompt] as CFDictionary)
+    }
+
+    static func press(_ binding: [UInt8]) { send(binding, down: true) }
+
+    static func release(_ binding: [UInt8]) { send(binding, down: false) }
+
+    private static func send(_ binding: [UInt8], down: Bool) {
+        guard acts(binding) else { return }
+        let source = CGEventSource(stateID: .hidSystemState)
+        source?.userData = marker
+        if binding[1] == 0x01 {
+            let location = CGEvent(source: nil)?.location ?? .zero
+            for bit in 0..<5 where binding[3] >> bit & 1 != 0 {
+                // Left, right and middle, then Back and Forward as buttons 3 and 4.
+                let type: CGEventType = bit == 0 ? (down ? .leftMouseDown : .leftMouseUp) : bit == 1 ? (down ? .rightMouseDown : .rightMouseUp)
+                    : (down ? .otherMouseDown : .otherMouseUp)
+                let button = CGMouseButton(rawValue: UInt32(bit)) ?? .left
+                let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: location, mouseButton: button)
+                event?.setIntegerValueField(.mouseEventButtonNumber, value: Int64(button.rawValue))
+                event?.post(tap: .cghidEventTap)
+            }
+        } else if binding[1] == 0x02 {
+            let bits = Int(binding[2] | binding[2] >> 4)
+            let held = (0..<4).filter { bits >> $0 & 1 != 0 }
+            var keys = held.map { (modifierKeys[$0], $0) as (CGKeyCode, Int?) }
+            if let code = keyCodes[Int(binding[3])] { keys.append((CGKeyCode(code), nil)) }
+            if !down { keys.reverse() }
+            // Each key carries the modifiers held with it, so an app reads Ctrl + C and not a C.
+            var flags = CGEventFlags(rawValue: down ? 0 : held.reduce(0) { $0 | modifierFlags[$1].rawValue })
+            for (code, modifier) in keys {
+                if let modifier = modifier { if down { flags.insert(modifierFlags[modifier]) } else { flags.remove(modifierFlags[modifier]) } }
+                let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down)
+                event?.flags = flags
+                event?.post(tap: .cghidEventTap)
+            }
+        } else if let key = mediaKeys[Int(binding[2]) << 8 | Int(binding[3])] {
+            // A system-defined event of subtype 8, the way the media keys of a Mac keyboard come.
+            let state = down ? 0xA : 0xB
+            let event = NSEvent.otherEvent(with: .systemDefined, location: .zero, modifierFlags: NSEvent.ModifierFlags(rawValue: UInt(state << 8)),
+                                           timestamp: 0, windowNumber: 0, context: nil, subtype: 8, data1: key << 16 | state << 8, data2: -1)
+            event?.cgEvent?.post(tap: .cghidEventTap)
+        }
     }
 }

@@ -71,7 +71,7 @@ class KeyboardPage : DevicePage
     ScreenSettings setup;
     readonly Timer screenTimer = new Timer { Interval = 100 }, snapTimer = new Timer { Interval = 1000 },
         watchTimer = new Timer { Interval = 500 };
-    volatile bool sending, failing, statusDirty, layoutDirty, capturing, snapping, watching, claimed;
+    volatile bool sending, failing, statusDirty, layoutDirty, snapping, watching, claimed;
     // Whether the keyboard's Wave lists Up and Down (G915Lighting.Clusters): -1 until read, then 0 or 1 (ApplyWaveDirections).
     volatile int verticalWave = -1;
     // A G515 twice kept answering every per-key frame with busy until it was turned off and on, though claimed again every 6 s
@@ -84,9 +84,11 @@ class KeyboardPage : DevicePage
     int watchTicks;
     int battery = -1, layoutCode = -1, selectedZone = 1;
     bool charging;
-    DateTime nextBattery, nextTry, nextRefresh;
+    DateTime nextBattery, nextTry;
     HashSet<int> present;
-    int[] shown, sent;
+    // The Screen effect's colours shown (sampler.Shown) and last sent.
+    readonly ScreenSampler sampler = new ScreenSampler();
+    int[] sent;
     // The Screen effect's rows in the Lighting box, and the rows under them, which move up while they're hidden, with the box and
     // the section after it. In design units: where Screen's rows start, the box's and all the rows' height with them.
     readonly List<Control> screenRows = new List<Control>();
@@ -117,7 +119,7 @@ class KeyboardPage : DevicePage
     int previewSequence, edits;
     readonly Timer debounce = new Timer { Interval = 120 };
 
-    internal override bool Busy { get { return debounce.Enabled; } }
+    internal override bool Busy { get { return debounce.Enabled || base.Busy; } }
 
     readonly Label lightHead, speedValue, brightValue;
     readonly SegmentedPicker directions;
@@ -165,6 +167,8 @@ class KeyboardPage : DevicePage
     // The keyboard isn't running its onboard profiles (0x8100 fn 2 isn't 1): G HUB switches it off them while it runs (seen on the
     // G815, 2026-11-21), and then fn 4 answers 0, M1-M3 don't show and Save would be refused. Save is off until it runs them again.
     bool takenOver;
+    // G HUB or LGS running it then (LeaveHostMode); null when it couldn't be switched back.
+    List<LogitechSoftware> takenBy;
 
     public KeyboardPage(FoundDevice found, Hidpp fake, KeyboardKinds kind)
         : base(found, fake, kind.Keys.Name, "keyboard", kind.Prefix)
@@ -197,7 +201,7 @@ class KeyboardPage : DevicePage
 
         // The picture stays above the rows, which scroll under it.
         picture = Ui.Add(this, new KeyPicture(kind.Keys), 20, BodyTop, Rows.Width, PictureHeight);
-        var sheet = UseBody(BodyTop + PictureHeight + 12).Sheet;
+        var sheet = UseBody(BodyTop + PictureHeight + PictureGap).Sheet;
         if (Parts)
         {
             picture.Bar = new HashSet<int>(kind.Bar);
@@ -231,16 +235,16 @@ class KeyboardPage : DevicePage
         int y = 0;
         if (Parts)
         {
-            Rows.Row(light, y, "Per zone", "The keys and the light bar lit apart");
+            Rows.Row(light, y, "Per zone", "Keys and light bar apart");
             perZone = Rows.Toggle(light, y, "Lighting per zone");
             perZone.Changed += () => PerZone(perZone.Checked);
             y += rowHeight;
-            partRow = Rows.Row(light, y, "Part", "Which one the settings below change");
+            partRow = Rows.Row(light, y, "Part", "");
             partPicker = Rows.Picker(light, y, "Part", new[] { "Keys", "Light bar" });
             partPicker.Picked += i => { part = i + 1; RefreshControls(); };
             y += rowHeight;
         }
-        effectText = Rows.Row(light, y, "Effect", "What the lighting does");
+        effectText = Rows.Row(light, y, "Effect", "");
         effects = Rows.Dropdown(light, y, "Effect");
         effects.Items.AddRange(names);
         effects.Badge = i => effectIds[i] == ScreenEffect || LiveEffects.Is(effectIds[i]) ? "Live" : null;
@@ -290,7 +294,7 @@ class KeyboardPage : DevicePage
         screenTop = y;
         // The monitor takes the row's width up to the zone list, down to the bottom of Add and Reset.
         Rows.Row(screen, screenY, "Zones", "");
-        preview = Ui.Add(screen, new ScreenPreview(), 130, screenY + 14, Rows.Width - Rows.Inset - 140 - 12 - 130, 148);
+        preview = Ui.Add(screen, new ScreenPreview { Tag = Ui.Across }, 130, screenY + 14, Rows.Width - Rows.Inset - 140 - 12 - 130, 148);
         preview.Picked += PickZone;
         preview.Done += ScreenChanged;
         zoneList = Ui.Add(screen, new ZoneList(), Rows.Width - Rows.Inset - 140, screenY + 14, 140, 110);
@@ -318,7 +322,7 @@ class KeyboardPage : DevicePage
             ScreenChanged();
         };
         screenY += ZonesHeight;
-        Rows.Row(screen, screenY, "Monitor", "The screen the keys follow");
+        Rows.Row(screen, screenY, "Monitor", "");
         monitorDropdown = Rows.Dropdown(screen, screenY, "Monitor");
         monitorDropdown.Picked += i =>
         {
@@ -329,7 +333,7 @@ class KeyboardPage : DevicePage
             Snap();
         };
         screenY += rowHeight;
-        Rows.Row(screen, screenY, "Color boost", "Stronger screen colors on the keys");
+        Rows.Row(screen, screenY, "Color boost", "");
         boostSlider = Rows.Slider(screen, screenY, "Color boost", out boostValue);
         boostSlider.Changed += (s, e) =>
         {
@@ -337,7 +341,7 @@ class KeyboardPage : DevicePage
             Edited(); if (!debounce.Enabled) debounce.Start();
         };
         screenY += rowHeight;
-        Rows.Row(screen, screenY, "Update rate", "How often the keys follow the screen");
+        Rows.Row(screen, screenY, "Update rate", "");
         rateSlider = Rows.Slider(screen, screenY, "Update rate", out rateValue);
         rateSlider.Max = 9;
         rateSlider.Step = 1;
@@ -350,23 +354,23 @@ class KeyboardPage : DevicePage
             if (!debounce.Enabled) debounce.Start();
         };
         screenY += rowHeight;
-        Rows.Row(screen, screenY, "Smooth changes", "Colors fade instead of jumping");
+        Rows.Row(screen, screenY, "Smooth changes", "");
         smoothToggle = Rows.Toggle(screen, screenY, "Smooth changes");
         smoothToggle.Changed += () => { setup.Smooth = smoothToggle.Checked; ScreenChanged(); };
         if (canScreen) y += ScreenHeight;
-        colorRow = Rows.Row(light, y, "Color", "The effect's color");
+        colorRow = Rows.Row(light, y, "Color", "");
         colors = new ColorRow(light, Rows.Width - Rows.Inset - ColorRow.Widest, y + (rowHeight - ColorRow.Size) / 2, true);
         colors.Picked += color => { Target().Color = color; Changed(true); };
         y += rowHeight;
         if (canScreen)
         {
-            solidRow = Rows.Row(light, y, "Solid color", "Audio: the color as it is, not turning with the height");
+            solidRow = Rows.Row(light, y, "Solid color", "Audio: one color at every height");
             solidToggle = Rows.Toggle(light, y, "Solid color");
             solidToggle.Changed += () => { Target().Solid = solidToggle.Checked; Changed(true); };
             y += rowHeight;
         }
 
-        directionRow = Rows.Row(light, y, "Direction", "Which way the effect moves");
+        directionRow = Rows.Row(light, y, "Direction", "");
         directionValues = kind.VerticalWave ? VerticalDirections : Directions;
         directions = Rows.Picker(light, y, "Direction", DirectionNames(), DirectionWidth);
         directions.Picked += i => { Target().Direction = directionValues[i]; Changed(true); };
@@ -376,12 +380,12 @@ class KeyboardPage : DevicePage
         liveDirections.Picked += i => { Target().Direction = LiveEffects.Directions[i]; Changed(true); };
         y += rowHeight;
 
-        Rows.Row(light, y, "Brightness", kind.Bar != null ? "The keys and the light bar together" : "How bright the keys are");
+        Rows.Row(light, y, "Brightness", kind.Bar != null ? "Keys and light bar together" : "");
         bright = Rows.Slider(light, y, "Brightness", out brightValue);
         bright.Stops = kind.BrightnessLevels;
         bright.Changed += (s, e) => BrightnessChanged(bright.Value);
         y += rowHeight;
-        speedRow = Rows.Row(light, y, "Speed", "How fast the effect moves");
+        speedRow = Rows.Row(light, y, "Speed", "");
         speed = Rows.Slider(light, y, "Speed", out speedValue);
         speed.Changed += (s, e) =>
         {
@@ -395,7 +399,7 @@ class KeyboardPage : DevicePage
         // Also for the live effects.
         if (kind.Intensity || canScreen)
         {
-            intensityRow = Rows.Row(light, y, "Intensity", "How strong the effect is");
+            intensityRow = Rows.Row(light, y, "Intensity", "");
             intensity = Rows.Slider(light, y, "Intensity", out intensityValue);
             intensity.Changed += (s, e) => { Target().Intensity = intensity.Value; Changed(false, true); };
             intensity.MouseUp += (s, e) => RefreshControls();
@@ -403,11 +407,11 @@ class KeyboardPage : DevicePage
         }
         if (canScreen)
         {
-            pauseRow = Rows.Row(light, y, "Pause when screen off or locked", "For the live effects and Screen");
+            pauseRow = Rows.Row(light, y, "Pause when screen off or locked", "Live effects");
             livePause = Rows.Toggle(light, y, "Pause when screen off or locked");
             livePause.Changed += () => { setup.PauseWhenLocked = livePause.Checked; ScreenChanged(); };
             y += rowHeight;
-            batteryRow = Rows.Row(light, y, "Pause on low battery", "For the live effects and Screen, on a wireless keyboard");
+            batteryRow = Rows.Row(light, y, "Pause on low battery", "Live effects");
             liveBattery = Rows.Toggle(light, y, "Pause on low battery");
             liveBattery.Changed += () => { setup.PauseOnBattery = liveBattery.Checked; ScreenChanged(); };
         }
@@ -456,10 +460,10 @@ class KeyboardPage : DevicePage
         contentHeight = sectionTop;
         // The G915 TKL reads 0 as at once, not never (tried on a real keyboard), so its profile keyboards don't offer Never.
         never = kind.Profile ? 1 : 0;
-        idleBox = Choice(idle, 0, "Dim after", "Time without typing before the keys dim", IdleText.Skip(never).ToArray(),
+        idleBox = Choice(idle, 0, "Dim after", "", IdleText.Skip(never).ToArray(),
             i => current.Idle = IdleSecs[i + never]);
-        dimBox = Choice(idle, rowHeight, "Dim to", "How bright the keys stay while dimmed", DimText, i => current.Dim = DimPcts[i]);
-        sleepBox = Choice(idle, 2 * rowHeight, "Turn off after", "Time without typing before the lighting goes off",
+        dimBox = Choice(idle, rowHeight, "Dim to", "", DimText, i => current.Dim = DimPcts[i]);
+        sleepBox = Choice(idle, 2 * rowHeight, "Turn off after", "",
             SleepText.Skip(never).ToArray(), i => current.Sleep = SleepSecs[i + never]);
 
         gameBitmap = !found.Has(0x4522) && found.Has(0x4523) && found.Has(0x1B10);
@@ -604,7 +608,8 @@ class KeyboardPage : DevicePage
         dirty = true;
         force = true;
         released = false;
-        shown = sent = null;
+        sampler.Shown = null;
+        sent = null;
         nextTry = DateTime.MinValue;
         runningName = EffectName;
         LogUserAction(runningName + " effect on");
@@ -620,7 +625,8 @@ class KeyboardPage : DevicePage
         StopAnimation();
         Settings.Set(Active, ActiveText);
         force = true;
-        shown = sent = null;
+        sampler.Shown = null;
+        sent = null;
         runningName = EffectName;
         LogUserAction(runningName + " effect on");
         screenTimer.Interval = FrameInterval;
@@ -641,7 +647,8 @@ class KeyboardPage : DevicePage
         snapTimer.Stop();
         StopAnimation();
         Settings.Remove(Active);
-        shown = sent = null;
+        sampler.Shown = null;
+        sent = null;
         released = false;
         LogUserAction(runningName + " effect off");
         leftScreen = true;
@@ -674,7 +681,7 @@ class KeyboardPage : DevicePage
         var outlined = new bool[picture.Count];
         for (int key = 0; key < picture.Count; key++)
         {
-            int zone = ZoneOfKey(key), color = shown != null && zone < shown.Length ? shown[zone] : 0;
+            int zone = ZoneOfKey(key), color = sampler.Shown != null && zone < sampler.Shown.Length ? sampler.Shown[zone] : 0;
             colors[key] = Color.FromArgb(color >> 16 & 0xFF, color >> 8 & 0xFF, color & 0xFF);
             outlined[key] = zone == selectedZone;
         }
@@ -689,9 +696,7 @@ class KeyboardPage : DevicePage
             releaseFirst = false;
         }
         if (!quiet) { ClaimLights(hidpp); return; }
-        if (found.Has(0x8101)) hidpp.CallUnlogged(hidpp.FeatureIndex(0x8101), 6, 0x05);
-        hidpp.CallUnlogged(hidpp.FeatureIndex(0x8071), 5, 0x01, 0x03, 0x04);
-        if (!found.Has(0x8101)) try { hidpp.CallUnlogged(hidpp.FeatureIndex(0x8071), 8, 0x01, 0x01, 0x00); } catch (HidppError) { }
+        KeyboardCalls.ClaimAgain(hidpp, found.Has(0x8101));
     }
 
     void ReleaseLights(Hidpp hidpp)
@@ -755,42 +760,18 @@ class KeyboardPage : DevicePage
         }
         if (released) { released = false; force = true; ClearStatus(); }
         if (!Sampling) { Animate(readBattery); return; }
-        if (capturing) return;
-        capturing = true;
-        var monitor = ScreenCapture.Find(setup.Monitor).Bounds;
-        var zones = setup.Zones.ToList();
-        var context = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
-        ThreadPool.QueueUserWorkItem(state =>
+        if (sampler.Capturing) return;
+        sampler.Capture(setup, sampled =>
         {
-            int[] sampled = null;
-            try { sampled = ScreenCapture.Sample(monitor, zones); } catch (Exception) { }
-            try
-            {
-                context.Post(posted =>
-                {
-                    capturing = false;
-                    if (sampled != null && !IsDisposed && Sampling && !sending && sampled.Length == setup.Zones.Count)
-                        Sampled(sampled, readBattery);
-                    else if (readBattery) nextBattery = DateTime.UtcNow;
-                }, null);
-            }
-            catch (Exception) { }
+            if (sampled != null && !IsDisposed && Sampling && !sending && sampled.Length == setup.Zones.Count) Sampled(sampled, readBattery);
+            else if (readBattery) nextBattery = DateTime.UtcNow;
         });
     }
 
     void Sampled(int[] sampled, bool readBattery)
     {
-        bool fresh = shown == null || shown.Length != sampled.Length;
-        if (fresh) shown = new int[sampled.Length];
-        bool refresh = DateTime.UtcNow >= nextRefresh;
-        if (refresh) nextRefresh = DateTime.UtcNow.AddSeconds(2);
-        bool changed = force || refresh || fresh || sent == null || sent.Length != shown.Length;
-        for (int zone = 0; zone < sampled.Length; zone++)
-        {
-            int target = ScreenCapture.Boost(sampled[zone], setup.Boost);
-            shown[zone] = setup.Smooth && !fresh ? ScreenCapture.Blend(shown[zone], target, 0.45) : target;
-            if (!changed && ScreenCapture.Distance(shown[zone], sent[zone]) > 6) changed = true;
-        }
+        bool refresh;
+        bool changed = sampler.Mix(sampled, setup, sent, force, out refresh);
         ShowLive();
         if (!changed && !readBattery) return;
         var groups = new Dictionary<int, List<int>>();
@@ -799,20 +780,20 @@ class KeyboardPage : DevicePage
         {
             int id = picture.IdOf(key);
             if (id < 0 || !done.Add(id)) continue;
-            int color = shown[ZoneOfKey(key)];
+            int color = sampler.Shown[ZoneOfKey(key)];
             List<int> list;
             if (!groups.TryGetValue(color, out list)) groups[color] = list = new List<int>();
             list.Add(id);
         }
         force = false;
-        sent = (int[])shown.Clone();
+        sent = (int[])sampler.Shown.Clone();
         sending = true;
         bool send = changed, readLayout = layoutCode < 0 && !live && found.Has(0x4540);
         RunOnDevice(hidpp =>
         {
             try
             {
-                if (readLayout) { layoutCode = hidpp.Call(hidpp.FeatureIndex(0x4540), 0)[0]; layoutDirty = true; }
+                if (readLayout) { layoutCode = KeyboardCalls.LayoutCode(hidpp); layoutDirty = true; }
                 if (send)
                 {
                     if (present == null) present = KeyLights.Present(hidpp);
@@ -855,8 +836,8 @@ class KeyboardPage : DevicePage
         ShowAnimation(frameColors);
         // Lost and Failed, on the device's thread, drop the map to force a full frame; this frame keeps the one it took.
         var lastSent = sentColors;
-        bool full = force || lastSent == null || DateTime.UtcNow >= nextRefresh;
-        if (full) nextRefresh = DateTime.UtcNow.AddSeconds(2);
+        bool full = force || lastSent == null || DateTime.UtcNow >= sampler.NextRefresh;
+        if (full) sampler.NextRefresh = DateTime.UtcNow.AddSeconds(2);
         if (lastSent == null) sentColors = lastSent = new Dictionary<int, int>();
         var changes = new Dictionary<int, int>();
         for (int i = 0; i < keyField.Count; i++)
@@ -920,9 +901,7 @@ class KeyboardPage : DevicePage
 
     void ReadBattery(Hidpp hidpp)
     {
-        var reply = hidpp.CallUnlogged(hidpp.FeatureIndex(0x1004), 1);
-        battery = reply[0];
-        charging = reply[2] != 0;
+        KeyboardCalls.Battery(hidpp, out battery, out charging);
     }
 
     // Up and Down in the Direction row once the keyboard's Wave says it has them. Not All (0): no capability bit lists it, and it
@@ -958,32 +937,21 @@ class KeyboardPage : DevicePage
         if (!Sampling || !Visible || snapping) return;
         snapping = true;
         var monitor = ScreenCapture.Find(setup.Monitor).Bounds;
-        int width = preview.Width, height = Math.Max(1, width * monitor.Height / Math.Max(1, monitor.Width));
-        var context = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
-        ThreadPool.QueueUserWorkItem(state =>
+        ScreenCapture.Shoot(monitor, preview.Width, image =>
         {
-            Bitmap image = null;
-            try { image = ScreenCapture.Shrink(monitor, width, height); } catch (Exception) { }
-            try
+            snapping = false;
+            if (image == null) return;
+            if (IsDisposed || ScreenCapture.Find(setup.Monitor).Bounds != monitor)
             {
-                context.Post(posted =>
-                {
-                    snapping = false;
-                    if (image == null) return;
-                    if (IsDisposed || ScreenCapture.Find(setup.Monitor).Bounds != monitor)
-                    {
-                        image.Dispose();
-                        if (!IsDisposed) Snap();
-                        return;
-                    }
-                    var old = preview.Image;
-                    preview.Monitor = monitor.Size;
-                    preview.Image = image;
-                    preview.Invalidate();
-                    if (old != null) old.Dispose();
-                }, null);
+                image.Dispose();
+                if (!IsDisposed) Snap();
+                return;
             }
-            catch (Exception) { if (image != null) image.Dispose(); }
+            var old = preview.Image;
+            preview.Monitor = monitor.Size;
+            preview.Image = image;
+            preview.Invalidate();
+            if (old != null) old.Dispose();
         });
     }
 
@@ -1144,7 +1112,7 @@ class KeyboardPage : DevicePage
             hasIntensity = known && effect != null && effect.Intensity && (kind.Intensity || LiveEffects.Is(effect.Id));
         effects.Index = known ? effectIds.IndexOf(view.Effect) : -1;
         // With nothing known, the dropdown is blank: the row says what runs instead.
-        effectText.Hint.Text = known || screening ? "What the lighting does"
+        effectText.Hint.Text = known || screening ? ""
             : broken ? "Half written on the keyboard"
             : live ? "The keyboard's own lighting, until you pick one"
             : "The keyboard's factory animation";
@@ -1366,29 +1334,34 @@ class KeyboardPage : DevicePage
         if (slotPicker == null || (slots.Count < 2 && !takenOver) || checkingSlot) return;
         checkingSlot = true;
         int now = 0;
-        bool host = false;
+        bool host = false, switched = false;
+        List<LogitechSoftware> software = null;
         RunOnDevice(hidpp =>
         {
-            byte feature = hidpp.FeatureIndex(0x8100);
-            var reply = hidpp.CallUnlogged(feature, 4);
-            now = reply[0] << 8 | reply[1];
-            if (now == 0) host = hidpp.CallUnlogged(feature, 2)[0] != 1;
+            now = KeyboardCalls.RunningSector(hidpp, out host);
+            if (!host) return;
+            switched = LeaveHostMode(hidpp, out software);
+            if (switched) now = KeyboardCalls.RunningSector(hidpp, out host);
         }, () =>
         {
             checkingSlot = false;
             if (host && !takenOver)
             {
-                Log.Add(DeviceLabel, "found", "the keyboard left its onboard profiles");
+                Log.Add(DeviceLabel, "found", "the keyboard left its onboard profiles"
+                    + (software != null && software.Count > 0 ? ", run by " + Names(software) : ""));
                 takenOver = true;
+                takenBy = software != null && software.Count > 0 ? software : null;
                 slots = new List<int>();
                 RefreshControls();
                 ClearStatus();
                 return;
             }
-            if (now != 0 && takenOver)
+            if (now != 0 && (takenOver || switched))
             {
                 Log.Add(DeviceLabel, "found", "the keyboard runs its onboard profiles again");
                 takenOver = false;
+                takenBy = null;
+                if (switched) Note = BackOnboard;
                 RunOnDevice(SendGameKeys);
                 // Back on another profile than before is an M-key switch: the live lighting and the preset go.
                 if (running != 0 && now != running) SlotSwitched(now, false); else Load();
@@ -1429,7 +1402,7 @@ class KeyboardPage : DevicePage
         {
             G915Lighting.Release(hidpp);
             claimed = false;
-            if (picked) hidpp.Call(hidpp.FeatureIndex(0x8100), 3, (byte)(sector >> 8), (byte)sector);
+            if (picked) KeyboardCalls.RunSector(hidpp, sector);
         });
         Load();
     }
@@ -1460,7 +1433,8 @@ class KeyboardPage : DevicePage
     protected override void ClearStatus()
     {
         if (broken) { ShowBroken(); return; }
-        if (takenOver)
+        if (takenOver && takenBy != null) ShowHostMode(takenBy, "keyboard");
+        else if (takenOver)
             ShowError("G HUB or another app has taken over the keyboard. Close it to save.");
         else
         if (DynamicLightingOn())
@@ -1744,6 +1718,13 @@ class KeyboardPage : DevicePage
             () => { if (startedAt == previewSequence && level >= 0) { brightness = level; RefreshControls(); } });
     }
 
+    protected override void HostSoftwareStopped()
+    {
+        if (!takenOver || takenBy == null) return;
+        takenBy = null;
+        Load();
+    }
+
     void LoadLive()
     {
         dirty = false;
@@ -1767,11 +1748,12 @@ class KeyboardPage : DevicePage
         Lighting saved = null;
         var slotsRead = new List<int>();
         int runningRead = 0, keyEditsAtStart = gKeyEdits;
-        bool hostRead = false;
+        bool hostRead = false, switched = false;
+        List<LogitechSoftware> takenByRead = null;
         byte[][] keysRead = null;
         RunOnDevice(hidpp =>
         {
-            if (readLayout) layoutCode = hidpp.Call(hidpp.FeatureIndex(0x4540), 0)[0];
+            if (readLayout) layoutCode = KeyboardCalls.LayoutCode(hidpp);
             bool vertical;
             clusters = G915Lighting.Clusters(hidpp, out vertical);
             verticalWave = vertical ? 1 : 0;
@@ -1782,6 +1764,12 @@ class KeyboardPage : DevicePage
                     slotsRead = G915Lighting.Slots(hidpp, out runningRead, out onboard);
                     profilesFeature = hidpp.FeatureIndex(0x8100);
                     hostRead = !onboard;
+                    if (hostRead)
+                    {
+                        switched = LeaveHostMode(hidpp, out takenByRead);
+                        if (switched) slotsRead = G915Lighting.Slots(hidpp, out runningRead, out onboard);
+                        hostRead = !onboard;
+                    }
                 }
                 catch (Exception) { slotsRead = new List<int>(); }
             brightnessFeature = hidpp.FeatureIndex(0x8040);
@@ -1812,6 +1800,8 @@ class KeyboardPage : DevicePage
             slots = slotsRead;
             running = runningRead;
             takenOver = hostRead;
+            takenBy = hostRead && takenByRead != null && takenByRead.Count > 0 ? takenByRead : null;
+            if (switched && !hostRead) Note = BackOnboard;
             // Edits made during the read are kept, unless the keys are another slot's now.
             bool sameSlot = keysRead != null && runningRead == gKeysSector;
             storedGKeys = keysRead;
@@ -1851,7 +1841,7 @@ class KeyboardPage : DevicePage
         bool readWave = verticalWave < 0 && !kind.VerticalWave && found.Has(0x8071);
         RunOnDevice(hidpp =>
         {
-            if (readLayout) layoutCode = hidpp.Call(hidpp.FeatureIndex(0x4540), 0)[0];
+            if (readLayout) layoutCode = KeyboardCalls.LayoutCode(hidpp);
             if (readWave)
                 try { bool vertical; G915Lighting.Clusters(hidpp, out vertical); verticalWave = vertical ? 1 : 0; }
                 catch (NotSupportedException) { verticalWave = 0; }
@@ -1906,7 +1896,7 @@ class KeyboardPage : DevicePage
         {
             try
             {
-                if (!claimed || hidpp.CallUnlogged(hidpp.FeatureIndex(0x8071), 5, 0x00)[1] != 0) return;
+                if (!claimed || KeyboardCalls.StillClaimed(hidpp)) return;
                 G515Profile.Claim(hidpp);
                 claimed = true;
                 if (level != G515Profile.Brightness(hidpp)) G515Profile.SetBrightness(hidpp, level);

@@ -31,6 +31,26 @@ final class OtherPage: DevicePage {
     private var switched = false
     private var hosts: NSSegmentedControl?, hostsBox: NSView?
     private let revert = NSButton(title: "Revert", target: nil, action: nil)
+    private var wheelMode: NSSegmentedControl?, wheelModeRow: RowView?
+    private var natural: NSSwitch?, naturalRow: RowView?, thumbRow: RowView?, thumbSection: NSView?
+    private var crown: NSSegmentedControl?, crownSection: NSView?
+    private var platform: NSSegmentedControl?, platformRow: RowView?
+    // The Bindings view: the mouse's buttons (0x1B04) or the keyboard's keys (0x1C00), as on the G mice; Settings is the rest.
+    private lazy var viewPick = NSSegmentedControl(labels: ["Settings", "Bindings"], trackingMode: .selectOne, target: self,
+                                                   action: #selector(viewPicked))
+    private var showingBindings = false
+    private var settingsGroup: NSView?, bindingsGroup: NSView?
+    // A row for each of the mouse's buttons that can be remapped, filled once it's read.
+    private static let maxButtons = 8
+    private var buttonPopups: [NSPopUpButton] = [], buttonRows: [RowView] = [], buttonsSection: NSView?
+    private var keyAssignments: ButtonRows?, keyAssignmentsSection: NSView?
+    private var storingKeys = false
+    private let backups = NSButton(title: "Backups", target: nil, action: nil)
+    // Loads queued and not yet read: a scan while one is queued needs no other.
+    private var loadsQueued = 0
+    // Shown once the next load is read (what a restore came to).
+    private var loadNote: String?
+    private var hasBindings: Bool { device.has(0x1C00) || (device.has(0x1B04) && device.kind == "mouse") }
 
     private var rememberedKey: String { "device." + device.settingsKey }
     private var noun: String { device.kind == "mouse" || device.kind == "keyboard" ? device.kind : "device" }
@@ -48,14 +68,37 @@ final class OtherPage: DevicePage {
         if device.has(0x8040) { sections.append(brightnessSection()) }
         if device.has(0x2201) { sections.append(pointerSection()) }
         if device.has(0x2110) || device.has(0x2111) || device.has(0x2121) { sections.append(wheelSection()) }
-        if device.has(0x2150) { sections.append(thumbSection()) }
+        if device.has(0x2150) || (device.has(0x6501) && device.kind == "mouse") {
+            let section = thumbSectionView(); thumbSection = section; sections.append(section)
+        }
         if device.has(0x1982) { sections.append(backlightSection()) }
-        if device.has(0x40A3) || device.has(0x4521) { let section = keysSectionView(); keysSection = section; sections.append(section) }
+        if device.has(0x4600) { let section = crownSectionView(); crownSection = section; sections.append(section) }
+        if device.has(0x40A3) || device.has(0x4521) || device.has(0x4531) {
+            let section = keysSectionView(); keysSection = section; sections.append(section)
+        }
         if device.has(0x1814) { let section = easySwitchSection(); hostsBox = section; sections.append(section) }
+        var bindingSections: [NSView] = []
+        if device.has(0x1B04) && device.kind == "mouse" { let section = buttonsSectionView(); buttonsSection = section; bindingSections.append(section) }
+        if device.has(0x1C00) {
+            let rows = ButtonRows(actions: OtherDevice.keyActions)
+            rows.assigned = { [weak self] row, binding in self?.assignKey(row, binding) }
+            keyAssignments = rows
+            let section = Rows.section("Keys", [rows])
+            keyAssignmentsSection = section
+            bindingSections.append(section)
+            backups.target = self
+            backups.action = #selector(showBackups)
+        }
         releasePending = device.has(0x1B04)
         revert.target = self
         revert.action = #selector(revertClicked)
-        view = Rows.page(header: header, sticky: picture, sections: sections, status: status, buttons: [revert])
+        if hasBindings {
+            settingsGroup = OtherPage.group(sections)
+            bindingsGroup = OtherPage.group(bindingSections)
+            sections = [settingsGroup!, bindingsGroup!]
+        }
+        view = Rows.page(header: header, sticky: picture, sections: sections, status: status,
+                         buttons: device.has(0x1C00) ? [backups, revert] : [revert])
         header.show(device)
         refresh()
         load()
@@ -63,45 +106,111 @@ final class OtherPage: DevicePage {
 
     // ---- sections ----
 
+    // A view's sections, stacked as the page stacks them, so the view picker shows one group or the other.
+    private static func group(_ sections: [NSView]) -> NSView {
+        let stack = NSStackView(views: sections)
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 20
+        for section in sections { section.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
+        return stack
+    }
+
+    override var headerAccessory: NSView? { hasBindings ? viewPick : nil }
+
+    @objc private func viewPicked() {
+        showingBindings = viewPick.selectedSegment == 1
+        keyAssignments?.stopRecording()
+        refresh()
+    }
+
+    // For --snapshot.
+    func showBindings() { showingBindings = true; refresh() }
+
     private func brightnessSection() -> NSView {
         let slider = Ui.slider(self, #selector(brightChanged))
         bright = slider
         return Rows.section(device.kind == "device" ? "Screens" : "Brightness", [
-            Rows.row("Brightness", device.kind == "device" ? "The key screens; Logi Options+ may set it again"
-                     : "Logi Options+ may set it again when it starts", Rows.slider(slider, brightValue))])
+            Rows.row("Brightness", device.kind == "device" ? "Key screens; Logi Options+ may set it again"
+                     : "Logi Options+ may set it again", Rows.slider(slider, brightValue))])
     }
 
     private func pointerSection() -> NSView {
         let slider = Ui.slider(self, #selector(dpiChanged))
         dpi = slider
-        return Rows.section("Pointer", [Rows.row("Speed", "How far the pointer moves", Rows.slider(slider, dpiValue))])
+        return Rows.section("Pointer", [Rows.row("Speed", "", Rows.slider(slider, dpiValue))])
     }
 
     private func wheelSection() -> NSView {
         var rows: [NSView] = []
         if device.has(0x2110) || device.has(0x2111) {
+            let picker = NSSegmentedControl(labels: ["Ratchet", "Free spin"], trackingMode: .selectOne, target: self, action: #selector(wheelModePicked))
+            picker.setAccessibilityLabel("Wheel mode")
+            wheelMode = picker
+            wheelModeRow = Rows.row("Mode", "The mode shift button switches it too", picker)
+            rows.append(wheelModeRow!)
             let toggle = Ui.toggle(self, #selector(shiftToggled))
             shiftOn = toggle
             rows.append(Rows.row("SmartShift", "Ratchet to free spin when you scroll fast", toggle))
             let slider = Ui.slider(self, #selector(shiftChanged))
             slider.maxValue = 49
             shift = slider
-            let row = Rows.row("Switch to free spin at", "How fast you scroll, in turns a second", Rows.slider(slider, shiftValue))
+            let row = Rows.row("Switch to free spin at", "Turns a second", Rows.slider(slider, shiftValue))
             shiftRow = row
             rows.append(row)
         }
         if device.has(0x2121) {
             let toggle = Ui.toggle(self, #selector(invertToggled))
             invert = toggle
-            rows.append(Rows.row("Invert scrolling", "The wheel scrolls the other way", toggle))
+            rows.append(Rows.row("Invert scrolling", "", toggle))
         }
         return Rows.section("Scroll wheel", rows)
     }
 
-    private func thumbSection() -> NSView {
-        let toggle = Ui.toggle(self, #selector(thumbToggled))
-        thumb = toggle
-        return Rows.section("Thumb wheel", [Rows.row("Invert", "The thumb wheel scrolls the other way", toggle)])
+    // 0x2150's invert (the MX Master 3S), or 0x6501's natural scrolling (the MX Master, whose thumb wheel is a gesture).
+    private func thumbSectionView() -> NSView {
+        var rows: [NSView] = []
+        if device.has(0x2150) {
+            let toggle = Ui.toggle(self, #selector(thumbToggled))
+            thumb = toggle
+            thumbRow = Rows.row("Invert", "", toggle)
+            rows.append(thumbRow!)
+        }
+        if device.has(0x6501) {
+            let toggle = Ui.toggle(self, #selector(naturalToggled))
+            natural = toggle
+            naturalRow = Rows.row("Natural scrolling", "Turns its direction around", toggle)
+            rows.append(naturalRow!)
+        }
+        return Rows.section("Thumb wheel", rows)
+    }
+
+    // What each button does, among the buttons the mouse lets it take the action of (0x1B04's groups). Done by the mouse, not by
+    // software, so only these.
+    private func buttonsSectionView() -> NSView {
+        for index in 0..<OtherPage.maxButtons {
+            let popup = NSPopUpButton()
+            popup.tag = index
+            popup.target = self
+            popup.action = #selector(buttonPicked)
+            popup.widthAnchor.constraint(equalToConstant: Rows.controlWidth).isActive = true
+            buttonPopups.append(popup)
+            buttonRows.append(Rows.row("", index == 0 ? "Sent again each time the mouse connects" : "", popup))
+        }
+        return Rows.section("Buttons", buttonRows)
+    }
+
+    private var remappableButtons: [Int] {
+        guard let state = state else { return [] }
+        return Array(state.buttons.map { $0.id }.filter { current.buttons[$0] != nil }.prefix(OtherPage.maxButtons))
+    }
+
+    // Logi Options+'s Crown mode; what a turn does, Options+ decides on the computer.
+    private func crownSectionView() -> NSView {
+        let picker = NSSegmentedControl(labels: ["Ratchet", "Free spin"], trackingMode: .selectOne, target: self, action: #selector(crownPicked))
+        picker.setAccessibilityLabel("Crown mode")
+        crown = picker
+        return Rows.section("Crown", [Rows.row("Mode", "", picker)])
     }
 
     private func backlightSection() -> NSView {
@@ -112,15 +221,14 @@ final class OtherPage: DevicePage {
         level = slider
         // Plugged in, the MX Keys S's hand sensor seems off: turned on, it stays dark until a key is pressed. On battery it lights at
         // once (an owner, 2026-11).
-        var rows: [NSView] = [Rows.row("Backlight", "Plugged in, the keys light up when you next type", lightToggle)]
-        autoRow = Rows.row("Automatic", "Dims by itself with the room's light", autoToggle)
-        levelRow = Rows.row("Level", "How bright the keys are, when not automatic", Rows.slider(slider, levelValue))
+        var rows: [NSView] = [Rows.row("Backlight", "Plugged in, lights up at the next key", lightToggle)]
+        autoRow = Rows.row("Automatic", "Follows the room's light", autoToggle)
+        levelRow = Rows.row("Level", "When not automatic", Rows.slider(slider, levelValue))
         effect.target = self; effect.action = #selector(effectPicked)
         effect.widthAnchor.constraint(equalToConstant: Rows.controlWidth).isActive = true
         effectRow = Rows.row("Effect", "Fn and the light key switch it too", effect)
         rows += [autoRow!, levelRow!, effectRow!]
-        let hints = ["Fades after this long without hands near", "Fades after this long with hands near", "Fades after this long, plugged in"]
-        for (index, name) in ["Hands away", "Hands near", "Plugged in"].enumerated() {
+                for (index, name) in ["Hands away", "Hands near", "Plugged in"].enumerated() {
             let popup = NSPopUpButton()
             popup.tag = index
             popup.target = self
@@ -128,23 +236,30 @@ final class OtherPage: DevicePage {
             popup.widthAnchor.constraint(equalToConstant: Rows.controlWidth).isActive = true
             popup.setAccessibilityLabel("Fades after, " + name.lowercased())
             delays.append(popup)
-            let row = Rows.row(name, hints[index], popup)
+            let row = Rows.row(name, "Fades after", popup)
             delayRows.append(row)
             rows.append(row)
         }
         let saverToggle = Ui.toggle(self, #selector(saverToggled))
         saver = saverToggle
-        saverRow = Rows.row("Battery saving", "Turns the backlight off below 10% battery", saverToggle)
+        saverRow = Rows.row("Battery saving", "Backlight off below 10%", saverToggle)
         rows.append(saverRow!)
         return Rows.section("Backlight", rows)
     }
 
     private func keysSectionView() -> NSView {
         var rows: [NSView] = []
+        if device.has(0x4531) {
+            let picker = NSSegmentedControl(labels: ["Windows", "macOS"], trackingMode: .selectOne, target: self, action: #selector(platformPicked))
+            picker.setAccessibilityLabel("Layout")
+            platform = picker
+            platformRow = Rows.row("Layout", "For this computer", picker)
+            rows.append(platformRow!)
+        }
         if device.has(0x40A3) {
             let toggle = Ui.toggle(self, #selector(mediaKeysToggled))
             mediaKeys = toggle
-            mediaKeysRow = Rows.row("F1–F12 as media keys", "Off, they type F1–F12. Fn and Esc switch it too", toggle)
+            mediaKeysRow = Rows.row("F1–F12 as media keys", "Fn and Esc switch it too", toggle)
             rows.append(mediaKeysRow!)
         }
         if device.has(0x4521) {
@@ -152,7 +267,7 @@ final class OtherPage: DevicePage {
                 let toggle = Ui.toggle(self, #selector(disableToggled))
                 toggle.tag = index
                 toggle.setAccessibilityLabel("Disable " + name)
-                let row = Rows.row("Disable " + name, "The key does nothing while this is on", toggle)
+                let row = Rows.row("Disable " + name, "", toggle)
                 disableToggles.append(toggle)
                 disableRows.append(row)
                 rows.append(row)
@@ -169,9 +284,11 @@ final class OtherPage: DevicePage {
     override func viewWillAppear() { super.viewWillAppear(); pageShown = true; refresh() }
     override func viewDidDisappear() { super.viewDidDisappear(); pageShown = false; refresh() }
 
-    // After an Easy-Switch, the device's return (a scan that finds it again) reads it again.
+    // After an Easy-Switch, the device's return (a scan that finds it again) reads it again; and buttons remapped here, which the
+    // mouse forgets when it resets, are sent again each time it connects (a scan follows the receiver's notice), unless a load is
+    // queued already.
     override func scanned() {
-        if switched { switched = false; load() }
+        if switched || (!remembered.buttons.isEmpty && state != nil && loadsQueued == 0) { switched = false; load() }
     }
 
     private func easySwitchSection() -> NSView {
@@ -190,6 +307,21 @@ final class OtherPage: DevicePage {
     @objc private func shiftChanged() { change(OtherSettings.shift, shift!.integerValue + 1) }
     @objc private func invertToggled() { change(OtherSettings.invert, invert!.state == .on ? 1 : 0) }
     @objc private func thumbToggled() { change(OtherSettings.thumb, thumb!.state == .on ? 1 : 0) }
+    @objc private func naturalToggled() { change(OtherSettings.natural, natural!.state == .on ? 1 : 0) }
+    @objc private func wheelModePicked() { change(OtherSettings.wheelMode, wheelMode!.selectedSegment == 0 ? 1 : 0) }
+    @objc private func crownPicked() { change(OtherSettings.crown, crown!.selectedSegment == 0 ? 1 : 0) }
+    @objc private func platformPicked() { if platform!.selectedSegment >= 0 { change(OtherSettings.platform, platform!.selectedSegment) } }
+    @objc private func buttonPicked(_ sender: NSPopUpButton) {
+        let buttons = remappableButtons
+        guard let state = state, sender.tag < buttons.count, !refreshing, current.buttons[buttons[sender.tag]] != nil else { return }
+        let control = buttons[sender.tag], actions = state.actionsOf(control)
+        guard sender.indexOfSelectedItem >= 0 && sender.indexOfSelectedItem < actions.count else { return }
+        let action = actions[sender.indexOfSelectedItem]
+        current.buttons[control] = action
+        remembered.buttons[control] = action == control ? nil : action
+        releasedNote = nil
+        changed()
+    }
     @objc private func lightToggled() { change(OtherSettings.light, light!.state == .on ? 1 : 0) }
     @objc private func autoToggled() { change(OtherSettings.auto, auto!.state == .on ? 1 : 0) }
     @objc private func effectPicked() {
@@ -231,9 +363,11 @@ final class OtherPage: DevicePage {
         }
     }
 
-    // The keyboard keeps these and changes them with its own keys (Fn and Esc, Fn and the light key): sent again at each load, they
-    // would undo a change made there.
-    static func remembers(_ setting: Int) -> Bool { setting != OtherSettings.effect && setting != OtherSettings.mediaKeys }
+    // The keyboard keeps these and changes them with its own keys (Fn and Esc, Fn and the light key), and the mouse its wheel mode
+    // with its button: sent again at each load, they would undo a change made there.
+    static func remembers(_ setting: Int) -> Bool {
+        ![OtherSettings.effect, OtherSettings.mediaKeys, OtherSettings.platform, OtherSettings.wheelMode].contains(setting)
+    }
 
     private func showApplied() { status.show(state != nil && dirty ? "Applied to the \(noun)." : releasedNote ?? "") }
 
@@ -275,6 +409,7 @@ final class OtherPage: DevicePage {
         for setting in 0..<OtherSettings.count where preset[setting] >= 0 && preset[setting] != current[setting] && OtherPage.remembers(setting) {
             remembered[setting] = preset[setting]
         }
+        for (control, action) in preset.buttons { remembered.buttons[control] = control == action ? nil : action }
         current.merge(preset)
         changed()
     }
@@ -296,6 +431,119 @@ final class OtherPage: DevicePage {
         refresh()
     }
 
+    // ---- the keyboard's keys (0x1C00) ----
+    // Stored on the keyboard for this computer, so neither remembered nor sent again; a key Logi Options+ takes over (0x1B04) does
+    // what Options+ says instead (OpenLogi's notes).
+
+    private var backupId: String { device.settingsKey }
+
+    // Each key is stored at once, after a backup of them all (Backups skips one that matches the last).
+    private func assignKey(_ row: Int, _ binding: [UInt8]) {
+        guard !refreshing, !storingKeys, let at = state, row < at.keys.count else { return }
+        let control = at.keys[row]
+        let want = OtherDevice.keyAction(at, control, binding), previous = at.assigned[row]
+        let picked = Bindings.find(OtherDevice.keyActions, binding)
+        logAction(OtherDevice.buttonName(control) + ": " + (picked >= 0 ? OtherDevice.keyActions[picked].name : Bindings.describe(binding)))
+        storingKeys = true
+        state?.assigned[row] = want
+        refresh()
+        status.show("Storing on the keyboard…")
+        var readBack: [UInt8]?
+        run({ device in
+            do {
+                let now = try OtherDevice.readKeys(device, at)
+                try Backups.save(self.backupId, data: now, who: self.device.shortName)
+                try OtherDevice.storeKey(device, at, control, want, now[String(format: "%04X", control)] ?? nil)
+                readBack = try OtherDevice.readKey(device, at, control)
+            } catch {
+                DispatchQueue.main.async { self.storingKeys = false; self.setAssigned(control, previous); self.refresh() }
+                throw error
+            }
+        }, done: {
+            self.storingKeys = false
+            if let readBack = readBack { self.setAssigned(control, readBack) }
+            self.refresh()
+            self.status.show("Stored on the keyboard.")
+        })
+    }
+
+    // In the state shown now: a load queued before the write may have replaced the one the write started from.
+    private func setAssigned(_ control: Int, _ action: [UInt8]) {
+        if let index = state?.keys.firstIndex(of: control) { state?.assigned[index] = action }
+    }
+
+    @objc private func showBackups() {
+        let ready = state.map { !$0.keys.isEmpty } == true && !storingKeys
+        let menu = NSMenu()
+        let factory = menu.addItem(withTitle: "Restore the factory key assignments", action: ready ? #selector(restoreFactory) : nil, keyEquivalent: "")
+        factory.target = self
+        factory.isEnabled = ready
+        menu.addItem(.separator())
+        let entries = Backups.list(backupId)
+        if entries.isEmpty {
+            menu.addItem(withTitle: "No backups yet: one is made before each change", action: nil, keyEquivalent: "").isEnabled = false
+        }
+        for (index, entry) in entries.enumerated() {
+            let changed = entry.data.values.filter { action in action.map { $0.count >= 8 && $0[7] & 1 != 0 } ?? false }.count
+            let usable = ready && state!.keys.allSatisfy { (entry.data[String(format: "%04X", $0)] ?? nil).map { $0.count >= 8 } ?? false }
+            let text = changed == 0 ? "every key its own" : "\(changed) " + (changed == 1 ? "key changed" : "keys changed")
+            let item = NSMenuItem(title: DateFormatter.localizedString(from: entry.when, dateStyle: .medium, timeStyle: .short) + ": " + text
+                                  + (entry.first ? " (the first)" : ""), action: usable ? #selector(restoreBackup) : nil, keyEquivalent: "")
+            item.tag = index
+            item.target = self
+            item.isEnabled = usable
+            menu.addItem(item)
+        }
+        menu.autoenablesItems = false
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: backups.bounds.height + 4), in: backups)
+    }
+
+    @objc private func restoreFactory() { confirmRestore("Restore the factory key assignments?") { self.restoreKeys(nil, "the factory key assignments") } }
+
+    @objc private func restoreBackup(_ sender: NSMenuItem) {
+        let entries = Backups.list(backupId)
+        guard sender.tag < entries.count else { return }
+        let entry = entries[sender.tag]
+        let when = DateFormatter.localizedString(from: entry.when, dateStyle: .medium, timeStyle: .short)
+        confirmRestore("Restore this backup?") { self.restoreKeys(entry, "the backup from \(when)") }
+    }
+
+    private func confirmRestore(_ question: String, _ then: @escaping () -> Void) {
+        let alert = NSAlert()
+        alert.messageText = question
+        alert.informativeText = "The keyboard's key assignments are backed up first."
+        alert.addButton(withTitle: "Restore")
+        alert.addButton(withTitle: "Cancel")
+        guard let window = view.window else { return }
+        alert.beginSheetModal(for: window) { if $0 == .alertFirstButtonReturn { then() } }
+    }
+
+    // A nil backup gives each key its own action back. The rows are off while it runs; stopped partway, the keyboard is read again,
+    // since some keys may be restored already.
+    private func restoreKeys(_ entry: Backups.Entry?, _ what: String) {
+        guard let at = state, !storingKeys else { return }
+        storingKeys = true
+        refresh()
+        logAction("Restore " + what)
+        status.show("Restoring \(what)…")
+        run({ device in
+            do {
+                let now = try OtherDevice.readKeys(device, at)
+                try Backups.save(self.backupId, data: now, who: self.device.shortName)
+                for control in at.keys {
+                    let name = String(format: "%04X", control)
+                    let backedUp: [UInt8]? = entry.flatMap { $0.data[name] ?? nil }
+                    guard let want = entry == nil ? OtherDevice.keyAction(at, control, OtherDevice.keyActions[0].bytes) : backedUp,
+                          want.count >= 8 else { continue }
+                    try OtherDevice.storeKey(device, at, control, want, now[name] ?? nil)
+                }
+                DispatchQueue.main.async { self.storingKeys = false; self.loadNote = "Restored " + what; self.load() }
+            } catch {
+                DispatchQueue.main.async { self.storingKeys = false; self.loadNote = "Restoring stopped: \(error)"; self.load() }
+            }
+        })
+    }
+
     // ---- device ----
 
     private func send() {
@@ -309,14 +557,14 @@ final class OtherPage: DevicePage {
             // What the device has now, not the snapshot: a send still running when this one was queued changes it.
             refused = try OtherDevice.apply(device, state, want, self.sent)
             var now = want
-            for setting in refused { now[setting] = before[setting] }
+            for setting in refused { now.restore(setting, before) }
             self.sent = now
         }, done: { if startedAt == self.sequence { self.refused(refused, before) } })
     }
 
     // A refused setting goes back to what the device has, and isn't remembered or sent again.
     private func refused(_ refused: [Int], _ device: OtherSettings) {
-        for setting in refused { current[setting] = device[setting]; remembered[setting] = -1 }
+        for setting in refused { current.restore(setting, device); remembered.forget(setting) }
         Settings.set(rememberedKey, remembered.toText())
         if refused.isEmpty { showApplied(); return }
         refresh()
@@ -331,7 +579,9 @@ final class OtherPage: DevicePage {
         let startedAt = sequence
         let release = releasePending
         releasePending = false
+        loadsQueued += 1
         run({ device in
+            defer { DispatchQueue.main.async { self.loadsQueued -= 1 } }
             if release { self.releaseIfStopped(device) }
             var state = try OtherDevice.read(device, found)
             before = state.set
@@ -341,7 +591,7 @@ final class OtherPage: DevicePage {
             if want[OtherSettings.auto] == 1 { want[OtherSettings.level] = state.set[OtherSettings.level] }
             if want != state.set {
                 refused = try OtherDevice.apply(device, state, want, state.set)
-                for setting in refused { want[setting] = before[setting] }
+                for setting in refused { want.restore(setting, before) }
                 state.set = want
             }
             read = state
@@ -355,7 +605,8 @@ final class OtherPage: DevicePage {
                 self.dirty = false
             }
             self.refresh()
-            self.status.show(self.releasedNote ?? "")
+            self.status.show(self.loadNote ?? self.releasedNote ?? "")
+            self.loadNote = nil
             if !refused.isEmpty { self.refused(refused, before) }
             self.rememberedAtLoad = self.remembered
             self.loaded()
@@ -378,8 +629,19 @@ final class OtherPage: DevicePage {
     // On the device's queue, since the check runs a process.
     private func releaseIfStopped(_ device: Hidpp) {
         if self.device.key.hasPrefix("demo|") || !OtherPage.optionsPlusStopped() { return }
-        guard let released = try? OtherDevice.releaseDiverted(device), released > 0 else { return }
-        let note = "\(released) " + (released == 1 ? "key" : "keys") + " Logi Options+ had taken over work again."
+        let released = (try? OtherDevice.releaseDiverted(device)) ?? 0
+        let crownReleased = self.device.has(0x4600) && (try? OtherDevice.releaseCrown(device)) == true
+        let gestures = self.device.has(0x6501) ? (try? OtherDevice.releaseGestures(device)) ?? [] : []
+        var parts: [String] = []
+        if crownReleased { parts.append("The crown") }
+        if gestures.contains(46) { parts.append("The thumb wheel") }
+        let otherGestures = gestures.filter { $0 != 46 }.count
+        if otherGestures > 0 { parts.append("\(otherGestures) " + (otherGestures == 1 ? "gesture" : "gestures")) }
+        let key = self.device.kind == "mouse" ? "button" : "key"
+        if released > 0 { parts.append("\(released) " + key + (released == 1 ? "" : "s")) }
+        if parts.isEmpty { return }
+        for index in 1..<parts.count { parts[index] = parts[index].replacingOccurrences(of: "The ", with: "the ") }
+        let note = parts.joined(separator: " and ") + " Logi Options+ had taken over work again."
         DispatchQueue.main.async { self.releasedNote = note }
     }
 
@@ -415,6 +677,11 @@ final class OtherPage: DevicePage {
             shiftRow?.enable(on)
             shiftValue.stringValue = on ? Ui.number(Double(threshold) / 4) + " turns a second" : ""
         }
+        if let wheelMode = wheelMode {
+            wheelMode.isEnabled = ready && current[OtherSettings.wheelMode] >= 0
+            wheelMode.selectedSegment = current[OtherSettings.wheelMode] == 1 ? 0 : current[OtherSettings.wheelMode] == 0 ? 1 : -1
+            wheelModeRow?.isHidden = ready && current[OtherSettings.wheelMode] < 0
+        }
         if let invert = invert {
             invert.isEnabled = ready && current[OtherSettings.invert] >= 0
             invert.state = current[OtherSettings.invert] == 1 ? .on : .off
@@ -422,6 +689,27 @@ final class OtherPage: DevicePage {
         if let thumb = thumb {
             thumb.isEnabled = ready && current[OtherSettings.thumb] >= 0
             thumb.state = current[OtherSettings.thumb] == 1 ? .on : .off
+            thumbRow?.isHidden = ready && current[OtherSettings.thumb] < 0
+        }
+        if let natural = natural {
+            natural.isEnabled = ready && current[OtherSettings.natural] >= 0
+            natural.state = current[OtherSettings.natural] == 1 ? .on : .off
+            naturalRow?.isHidden = ready && current[OtherSettings.natural] < 0
+        }
+        thumbSection?.isHidden = ready && current[OtherSettings.thumb] < 0 && current[OtherSettings.natural] < 0
+        if let buttonsSection = buttonsSection {
+            let buttons = remappableButtons
+            for (index, popup) in buttonPopups.enumerated() {
+                buttonRows[index].isHidden = index >= buttons.count
+                if index >= buttons.count { continue }
+                let actions = state!.actionsOf(buttons[index]), name = OtherDevice.buttonName(buttons[index])
+                buttonRows[index].title.stringValue = name
+                popup.setAccessibilityLabel(name)
+                popup.removeAllItems()
+                popup.addItems(withTitles: actions.map(OtherDevice.buttonName))
+                popup.selectItem(at: actions.firstIndex(of: current.buttons[buttons[index]] ?? -1) ?? -1)
+            }
+            buttonsSection.isHidden = buttons.isEmpty
         }
         if let light = light, let auto = auto, let level = level {
             let lit = current[OtherSettings.light] == 1
@@ -431,11 +719,15 @@ final class OtherPage: DevicePage {
             autoRow?.enable(auto.isEnabled)
             auto.state = lit && current[OtherSettings.auto] == 1 ? .on : .off
             let manual = ready && current[OtherSettings.level] >= 0 && lit && current[OtherSettings.auto] != 1
+            // A level only the keyboard's keys set is shown as read, the slider off.
+            let readOnly = ready && current[OtherSettings.level] < 0 && state!.levelNow >= 0
+            let shownLevel = readOnly ? state!.levelNow : current[OtherSettings.level]
             level.isEnabled = manual
             level.maxValue = Double(ready && state!.levels > 1 ? state!.levels - 1 : 1)
-            level.integerValue = max(0, current[OtherSettings.level])
-            levelRow?.enable(manual)
-            levelValue.stringValue = ready && current[OtherSettings.level] >= 0 ? OtherPage.levelText(current[OtherSettings.level], state!.levels) : ""
+            level.integerValue = max(0, shownLevel)
+            levelRow?.enable(manual || (readOnly && lit))
+            levelRow?.hint.stringValue = readOnly ? "Set with the keyboard's backlight keys" : "When not automatic"
+            levelValue.stringValue = ready && shownLevel >= 0 ? OtherPage.levelText(shownLevel, state!.levels) : ""
             let choices = effectChoices, hasEffect = ready && current[OtherSettings.effect] >= 0
             effect.removeAllItems()
             effect.addItems(withTitles: choices.map { OtherDevice.effectNames[OtherDevice.effectIds.firstIndex(of: $0)!] })
@@ -448,7 +740,7 @@ final class OtherPage: DevicePage {
             effectRow?.isHidden = ready && !hasEffect
             saverRow?.isHidden = ready && current[OtherSettings.saver] < 0
             autoRow?.isHidden = ready && current[OtherSettings.auto] < 0
-            levelRow?.isHidden = ready && current[OtherSettings.level] < 0
+            levelRow?.isHidden = ready && shownLevel < 0
             for row in delayRows { row.isHidden = ready && current[OtherSettings.away] <= 0 }
             let fades = ready && current[OtherSettings.away] > 0 && lit
             for (index, popup) in delays.enumerated() {
@@ -472,14 +764,29 @@ final class OtherPage: DevicePage {
             toggle?.state = can && current[OtherSettings.disabled] & OtherDevice.disableBits[index] != 0 ? .on : .off
             disableRows[index]?.isHidden = ready && !can
         }
+        if let crown = crown {
+            crown.isEnabled = ready && current[OtherSettings.crown] >= 0
+            crown.selectedSegment = current[OtherSettings.crown] == 1 ? 0 : current[OtherSettings.crown] == 0 ? 1 : -1
+            crownSection?.isHidden = ready && current[OtherSettings.crown] < 0
+        }
+        if let platform = platform {
+            let has = ready && current[OtherSettings.platform] >= 0
+            let labels = has ? state!.platformNames : ["Windows", "macOS"]
+            platform.segmentCount = labels.count
+            for (index, label) in labels.enumerated() { platform.setLabel(label, forSegment: index); platform.setWidth(0, forSegment: index) }
+            platform.isEnabled = has
+            platform.selectedSegment = has ? current[OtherSettings.platform] : -1
+            platformRow?.isHidden = ready && !has
+        }
         keysSection?.isHidden = ready && current[OtherSettings.mediaKeys] < 0 && current[OtherSettings.disabled] < 0
+            && current[OtherSettings.platform] < 0
         if let picture = picture {
             if !isoShown, let iso = isoModel, ready, KeyLayout.isIso(state!.layoutCode) {
                 isoShown = true
                 picture.setLayout(iso)
             }
             // As bright as the level (0 is off); full when the keyboard has no levels.
-            let shownLevel = current[OtherSettings.level]
+            let shownLevel = current[OtherSettings.level] >= 0 || !ready ? current[OtherSettings.level] : state!.levelNow
             let brightness = ready && shownLevel >= 0 && state!.levels > 1 ? Double(shownLevel) / Double(state!.levels - 1) : 1
             backlightPicture?.show(on: ready && current[OtherSettings.light] == 1, level: brightness, effect: current[OtherSettings.effect],
                                    shown: pageShown)
@@ -493,6 +800,22 @@ final class OtherPage: DevicePage {
             hosts.isEnabled = count > 1
             hosts.selectedSegment = count > 1 ? state!.host : -1
         }
+        if let keyAssignments = keyAssignments {
+            keyAssignmentsSection?.isHidden = !ready || state!.keys.isEmpty
+            keyAssignments.show(names: ready ? state!.keys.map(OtherDevice.buttonName) : [],
+                                bindings: ready ? state!.assigned.map(OtherDevice.keyBinding) : [], editable: ready && !storingKeys,
+                                note: "Stored on the keyboard, for this computer")
+        }
+        // Bindings is offered once the device has read with something to bind; until then, and without, the screen shows Settings.
+        let bindable = ready && (!remappableButtons.isEmpty || (keyAssignments != nil && !state!.keys.isEmpty))
+        if !bindable && showingBindings { showingBindings = false; keyAssignments?.stopRecording() }
+        if hasBindings {
+            viewPick.setEnabled(bindable, forSegment: 1)
+            viewPick.selectedSegment = showingBindings ? 1 : 0
+            settingsGroup?.isHidden = showingBindings
+            bindingsGroup?.isHidden = !showingBindings
+        }
+        backups.isEnabled = ready && !storingKeys
         revert.isEnabled = dirty
     }
 
@@ -557,8 +880,9 @@ final class BacklightPicture {
             if key < 0 && usage == 0x31 { key = keyOf(0x32) }
             if key >= 0 { litAt[key] = seconds }
         }
+        // A key without a lighting id (the Craft's crown) has no light.
         picture.show((0..<picture.count).map { key in
-            let value = Int(255 * (lit ? brightness * max(0, min(1, factor(key, seconds))) : 0))
+            let value = Int(255 * (lit && picture.idOf(key) >= 0 ? brightness * max(0, min(1, factor(key, seconds))) : 0))
             return value << 16 | value << 8 | value
         })
     }

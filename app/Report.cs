@@ -14,27 +14,35 @@ static class Report
     {
         { 0x0001, new[] { 0, 1 } },
         { 0x0003, new[] { 0, 1 } },
+        // Read on the original G502 (docs/G502.md): the count, each LED's info and state, and who controls them.
+        { 0x1300, new[] { 0, 1, 2, 4 } },
         { 0x1990, new[] { 0, 2, 3, 7, 8 } },
         { 0x1814, new[] { 0 } },
         { 0x1815, new[] { 0, 1 } },
         { 0x1982, new[] { 0, 2 } },
         { 0x1B04, new[] { 0, 1, 2 } },
+        // 0x1C00, 0x2100, 0x4531, 0x4600 and 0x6501: the getters in OpenLogi's openlogi-hidpp (0BSD), for the Craft and the MX Master.
+        { 0x1C00, new[] { 0, 1, 2, 3 } },
         { 0x1F20, new[] { 0, 1 } },
         { 0x2110, new[] { 0 } },
         { 0x2111, new[] { 0, 1 } },
         { 0x2121, new[] { 0, 1, 3 } },
         { 0x2150, new[] { 0, 1 } },
+        { 0x2100, new[] { 0 } },
         { 0x2201, new[] { 0, 1, 2 } },
         { 0x2202, new[] { 0, 1, 2, 3, 4, 5 } },
         { 0x40A3, new[] { 0 } },
         { 0x4521, new[] { 0, 1 } },
+        { 0x4531, new[] { 0, 1, 2 } },
         { 0x4540, new[] { 0 } },
+        { 0x4600, new[] { 0, 1 } },
+        { 0x6501, new[] { 0 } },
         { 0x8010, new[] { 0 } },
         { 0x8020, new[] { 0 } },
         { 0x8040, new[] { 0, 1 } },
         { 0x8060, new[] { 0, 1 } },
         { 0x8061, new[] { 0, 1, 2 } },
-        { 0x8070, new[] { 0, 1, 2 } },
+        { 0x8070, new[] { 0, 1, 2, 4 } },
         { 0x8071, new[] { 0 } },
         { 0x8081, new[] { 0 } },
         { 0x8100, new[] { 0, 2, 4, 5, 0xB } },
@@ -44,9 +52,22 @@ static class Report
         { 0x8310, new[] { 0, 1, 2 } },
     };
 
-    // Functions that read when their first byte is 0 and write when it's 1: 0x8071 fn 5 (software control), fn 7 (power-mode
-    // settings) and fn 8 (power mode), per docs/lighting-control.md. The report calls them with 0 only.
-    public static readonly Dictionary<int, int[]> GetOrSet = new Dictionary<int, int[]> { { 0x8071, new[] { 5, 7, 8 } } };
+    // Functions that read when their first byte is 0 and write when it's 1: 0x8071 fn 3 (NV settings, the startup effect's among them),
+    // fn 5 (software control), fn 7 (power-mode settings) and fn 8 (power mode), per docs/lighting-control.md and StartupEffect. The
+    // report calls them with 0 only.
+    public static readonly Dictionary<int, int[]> GetOrSet = new Dictionary<int, int[]> { { 0x8071, new[] { 3, 5, 7, 8 } } };
+
+    // The NV settings fn 0 can advertise (0x8070 bytes 1-2, 0x8071 bytes 3-4), from Logitech's descriptions (StartupEffect).
+    static readonly Dictionary<int, string> NvSettings = new Dictionary<int, string>
+    {
+        { 0x0001, "startup effect" }, { 0x0002, "demo" }, { 0x0004, "demo at startup" }, { 0x0008, "events display" },
+        { 0x0010, "active dimming" }, { 0x0020, "ramp down to off" }, { 0x0040, "shutdown effect" }
+    };
+
+    static IEnumerable<int> Advertised(int capabilities)
+    {
+        return NvSettings.Keys.Where(setting => (capabilities & setting) != 0);
+    }
 
     public static bool IsRead(int feature, int fn, byte[] parameters)
     {
@@ -63,7 +84,8 @@ static class Report
         { 0x1990, "illumination" }, { 0x1B04, "controls" }, { 0x1D4B, "wireless status" }, { 0x1F20, "battery and auto-off" },
         { 0x2110, "SmartShift" }, { 0x2111, "SmartShift" }, { 0x2121, "scroll wheel" }, { 0x2150, "thumb wheel" },
         { 0x2201, "DPI" }, { 0x2202, "DPI, X and Y" }, { 0x8061, "report rate, to 8 kHz" }, { 0x4540, "keyboard layout" },
-        { 0x40A3, "F1–F12" }, { 0x4521, "disable keys" },
+        { 0x40A3, "F1–F12" }, { 0x4521, "disable keys" }, { 0x4531, "layout for each computer" }, { 0x4600, "crown" },
+        { 0x1C00, "key assignments" }, { 0x2100, "vertical scrolling" }, { 0x6501, "gestures" },
         { 0x8010, "G keys" }, { 0x8020, "M keys" }, { 0x8030, "MR key" }, { 0x8040, "brightness" }, { 0x8060, "report rate" },
         { 0x8070, "LED effects" }, { 0x8071, "RGB effects" }, { 0x8080, "per-key lighting" }, { 0x8081, "per-key lighting" },
         { 0x8100, "onboard profiles" }, { 0x8101, "onboard files" }, { 0x8110, "button spy" }, { 0x8300, "sidetone" },
@@ -301,6 +323,18 @@ static class Report
         Row(text, "Firmware", found.Firmware == "" ? "–" : found.Firmware);
         Row(text, "Battery", battery());
         Row(text, "Screen", screen);
+        Row(text, "Software", RunningSoftware());
+    }
+
+    // Running alongside, it may take the device: G HUB and LGS put it in host mode, Logi Options+ diverts its keys.
+    static string RunningSoftware()
+    {
+        try
+        {
+            var running = LogitechSoftware.Running();
+            return running.Count == 0 ? "no Logitech software running" : string.Join(", ", running.Select(item => item.Name)) + " running";
+        }
+        catch (Exception ex) { return "couldn't tell (" + ex.Message + ")"; }
     }
 
     static List<int> Features(Reader reader, FoundDevice found)
@@ -404,6 +438,50 @@ static class Report
                 for (int host = 0; host < 3; host++) reader.Show("computer " + (host + 1), id, 0, (byte)host);
                 break;
             case 0x4521: reader.Show("can disable", id, 0); reader.Show("disabled", id, 1); break;
+            case 0x4600: reader.Show("info", id, 0); reader.Show("mode", id, 1); break;
+            case 0x2100: reader.Show("roller", id, 0); break;
+            case 0x4531:
+                {
+                    var info = reader.Show("info", id, 0);
+                    for (int descriptor = 0; info != null && descriptor < Math.Min((int)info[3], 16); descriptor++)
+                        reader.Show("descriptor " + descriptor, id, 1, (byte)descriptor);
+                    for (int host = 0; info != null && host < Math.Min((int)info[4], 8); host++)
+                        reader.Show("computer " + (host + 1), id, 2, (byte)host);
+                    break;
+                }
+            case 0x1C00:
+                {
+                    reader.Show("capabilities", id, 0);
+                    var count = reader.Show("count", id, 1);
+                    // FF: the computer in use.
+                    for (int key = 0; count != null && key < Math.Min((int)count[0], 32); key++)
+                    {
+                        var control = reader.Show("key " + key, id, 2, (byte)key, 0xFF);
+                        if (control != null) reader.Show("key " + key + " action", id, 3, control[0], control[1], 0xFF);
+                    }
+                    break;
+                }
+            case 0x6501:
+                {
+                    // 8 two-byte fields a page; a field whose first byte is 01 ends the list.
+                    for (int field = 0; field < 64; field += 8)
+                    {
+                        var page = reader.Show("fields " + field, id, 0, (byte)(field >> 8), (byte)field);
+                        if (page == null || Enumerable.Range(0, 8).Any(i => page[2 * i] == 0x01)) break;
+                    }
+                    break;
+                }
+            case 0x1300:
+                {
+                    var count = reader.Show("count", id, 0);
+                    for (int led = 0; count != null && led < Math.Min((int)count[0], 8); led++)
+                    {
+                        reader.Show("LED " + led, id, 1, (byte)led);
+                        reader.Show("LED " + led + " state", id, 4, (byte)led);
+                    }
+                    reader.Show("control", id, 2);
+                    break;
+                }
             case 0x8010:
             case 0x8020: reader.Show("count", id, 0); break;
             case 0x8040: reader.Show("info", id, 0); reader.Show("now", id, 1); break;
@@ -417,9 +495,18 @@ static class Report
                         for (int effect = 0; zone != null && effect < Math.Min((int)zone[3], 32); effect++)
                             reader.Show("zone " + zoneIndex + " effect " + effect, id, 2, (byte)zoneIndex, (byte)effect, 0xFF, 0);
                     }
+                    if (info != null)
+                        foreach (int setting in Advertised(info[1] << 8 | info[2]))
+                            reader.Show(NvSettings[setting], id, 4, (byte)(setting >> 8), (byte)setting);
                     break;
                 }
             case 0x8071:
+                {
+                    var device = reader.Show("device", id, 0, 0xFF, 0xFF, 0);
+                    if (device != null)
+                        foreach (int setting in Advertised(device[3] << 8 | device[4]))
+                            reader.Show(NvSettings[setting], id, 3, 0, (byte)(setting >> 8), (byte)setting);
+                }
                 for (int cluster = 0; cluster < 8; cluster++)
                 {
                     var where = reader.ReadOnlyCall(id, 0, (byte)cluster, 0xFF, 0);
@@ -451,7 +538,7 @@ static class Report
                     reader.Output.AppendLine("lit ids=" + string.Join(" ", lit.Select(litId => litId.ToString("X2"))));
                     break;
                 }
-            case 0x8100: Profiles(reader); break;
+            case 0x8100: Profiles(reader, found.Kind == "mouse"); break;
             case 0x8101:
                 {
                     var user = File(reader, 0x0000, 16);
@@ -482,16 +569,17 @@ static class Report
             + "%, " + millivolts + " mV" + (reply[2] == 3 ? ", charging" : "");
     }
 
-    static void Profiles(Reader reader)
+    static void Profiles(Reader reader, bool mouse)
     {
         var info = reader.Show("info", 0x8100, 0);
-        reader.Show("mode", 0x8100, 2);
-        reader.Show("current", 0x8100, 4);
+        var mode = reader.Show("mode", 0x8100, 2);
+        var current = reader.Show("current", 0x8100, 4);
         reader.Show("dpi index", 0x8100, 0xB);
         if (info == null) return;
         int size = info[7] << 8 | info[8];
         if (size < 16 || size > 0x1000) { reader.Output.AppendLine("sector size " + size + ", not read"); return; }
         var directory = Sector(reader, 0x0000, size);
+        if (mouse) reader.Output.AppendLine("profiles shown=" + ShownProfiles(info, mode, current, directory));
         var sectors = new List<int>();
         for (int i = 0; directory != null && i + 1 < directory.Length && sectors.Count < 8; i += 4)
         {
@@ -503,6 +591,19 @@ static class Report
         Sector(reader, 0x0100, size);
         for (int profile = 1; profile <= Math.Min((int)info[4], 8); profile++) Sector(reader, 0x0100 + profile, size);
         OtherSectors(reader, Math.Min((int)info[6], 32), sectors, size);
+    }
+
+    // What a mouse screen shows in its footer, P1, P2 (off)…, or why nothing.
+    static string ShownProfiles(byte[] info, byte[] mode, byte[] current, byte[] directory)
+    {
+        if (mode == null || current == null) return "none, the mode or the running profile wasn't read";
+        if (mode[0] != 1) return "none, host mode";
+        int[] off;
+        string why;
+        int running = current[0] << 8 | current[1];
+        var shown = MouseProtocol.ShownProfiles(info, directory, running, out off, out why);
+        if (why != null) return "none, " + why;
+        return string.Join(" ", shown.Select(sector => "P" + sector + (off.Contains(sector) ? " (off)" : ""))) + ", running P" + running;
     }
 
     // Every other user sector, for the macros: a button entry 00 <sector> <offset> points to one, and a macro too long for a

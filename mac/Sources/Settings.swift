@@ -12,8 +12,14 @@ enum Settings {
     static var location: URL { folder.appendingPathComponent("settings.txt") }
     private static let gate = NSLock()
 
+    // The text read last, for when the file can't be read; until a read worked nothing is written, since a change on top of the
+    // defaults alone would replace every preset (Windows' Settings.Read).
+    private static var lastText = "", loaded = false
+
     private static func read() -> [(String, String)] {
-        let text = (try? String(contentsOf: location, encoding: .utf8)) ?? ""
+        if !FileManager.default.fileExists(atPath: location.path) { lastText = ""; loaded = true }
+        else if let read = try? String(contentsOf: location, encoding: .utf8) { lastText = read; loaded = true }
+        let text = lastText
         var pairs: [(String, String)] = []
         for line in defaults + text.components(separatedBy: .newlines) {
             guard let at = line.firstIndex(of: "="), at != line.startIndex else { continue }
@@ -25,6 +31,7 @@ enum Settings {
     }
 
     private static func write(_ pairs: [(String, String)]) {
+        guard loaded else { return }
         try? pairs.map { $0.0 + "=" + $0.1 }.joined(separator: "\n").appending("\n")
             .write(to: location, atomically: true, encoding: .utf8)
     }

@@ -1,0 +1,44 @@
+open
+  get feature 05
+  get feature 07
+  = status "" [Report] G-Lite preset=– [New…] […] View=Settings Effect=Static <Your color> Brightness=100 Speed=79 (off) M key=M1 [Revert (off)]
+press Color FF2020
+  set feature  07 FF 20 20
+  = status "Set by G-Lite, not saved to the keyboard" [Report] G-Lite preset=– [New…] […] View=Settings Effect=Static <Color FF2020> Brightness=100 Speed=79 (off) M key=M1 [Revert]
+slide Brightness 50
+  set feature  07 7F 10 10
+  = status "Set by G-Lite, not saved to the keyboard" [Report] G-Lite preset=– [New…] […] View=Settings Effect=Static <Color FF2020> Brightness=50 Speed=79 (off) M key=M1 [Revert]
+pick Effect Off
+  set feature  07
+  = status "Set by G-Lite, not saved to the keyboard" [Report] G-Lite preset=– [New…] […] View=Settings Effect=Off Brightness=50 (off) Speed=79 (off) M key=M1 [Revert]
+pick Effect Static
+  set feature  07 7F 10 10
+  = status "Set by G-Lite, not saved to the keyboard" [Report] G-Lite preset=– [New…] […] View=Settings Effect=Static <Color FF2020> Brightness=50 Speed=79 (off) M key=M1 [Revert]
+pick M key M2
+  set feature  05 40
+  set feature  07 FF 00 FF
+  = status "" [Report] G-Lite preset=– [New…] […] View=Settings Effect=Static <Your color> Brightness=100 Speed=79 (off) M key=M2 [Revert (off)]
+press Color 3080FF
+  set feature  07 30 80 FF
+  = status "Set by G-Lite, not saved to the keyboard" [Report] G-Lite preset=– [New…] […] View=Settings Effect=Static <Color 3080FF> Brightness=100 Speed=79 (off) M key=M2 [Revert]
+pick View Bindings
+  = status "Set by G-Lite, not saved to the keyboard" [Report] G-Lite preset=– [New…] […] View=Bindings G1=Default G2=Default G3=Default G4=Default G5=Default G6=Default G7=Default G8=Default M key=M2 [Revert] G9=Default G10=Default G11=Default G12=Default [Reset (off)]
+pick G12 Volume up
+  = status "Set by G-Lite, not saved to the keyboard" [Report] G-Lite preset=– [New…] […] View=Bindings G1=Default G2=Default G3=Default G4=Default G5=Default G6=Default G7=Default G8=Default M key=M2 [Revert] G9=Default G10=Default G11=Default G12=Volume up [Reset]
+pick G11 Disabled
+  = status "Set by G-Lite, not saved to the keyboard" [Report] G-Lite preset=– [New…] […] View=Bindings G1=Default G2=Default G3=Default G4=Default G5=Default G6=Default G7=Default G8=Default M key=M2 [Revert] G9=Default G10=Default G11=Disabled G12=Volume up [Reset]
+press Reset the G keys
+  = status "Set by G-Lite, not saved to the keyboard" [Report] G-Lite preset=– [New…] […] View=Bindings G1=Default G2=Default G3=Default G4=Default G5=Default G6=Default G7=Default G8=Default M key=M2 [Revert] G9=Default G10=Default G11=Default G12=Default [Reset (off)]
+pick G1 Mute
+  = status "Set by G-Lite, not saved to the keyboard" [Report] G-Lite preset=– [New…] […] View=Bindings G1=Mute G2=Default G3=Default G4=Default G5=Default G6=Default G7=Default G8=Default M key=M2 [Revert] G9=Default G10=Default G11=Default G12=Default [Reset]
+pick View Game
+  = status "Set by G-Lite, not saved to the keyboard" [Report] G-Lite preset=– [New…] […] View=Game M key=M2 [Revert]
+pick View Settings
+  = status "Set by G-Lite, not saved to the keyboard" [Report] G-Lite preset=– [New…] […] View=Settings Effect=Static <Color 3080FF> Brightness=100 Speed=79 (off) M key=M2 [Revert]
+pick M key M1
+  set feature  05 80
+  set feature  07 7F 10 10
+  = status "Set by G-Lite, not saved to the keyboard" [Report] G-Lite preset=– [New…] […] View=Settings Effect=Static <Color FF2020> Brightness=50 Speed=79 (off) M key=M1 [Revert]
+press Revert changes
+  set feature  07 FF 00 FF
+  = status "" [Report] G-Lite preset=– [New…] […] View=Settings Effect=Static <Your color> Brightness=100 Speed=79 (off) M key=M1 [Revert (off)]

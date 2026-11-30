@@ -95,6 +95,23 @@ size (868 x 730).
 22. **Fixes after trying the MX Mechanical Mini** (2026-11-26): turning the backlight on again sends the level shown (turned off,
     the Mini reads its stored level as 0, so it stayed dark); the device's picture and the sections keep the window's usual width,
     centred, in full screen, where a key picture grew with the window and pushed the rows out of sight.
+23. **Sync with Windows 0.1.3-beta** (2026-11-30, to `f9abf48`), all untried on real devices:
+    - the rows restyled as on Windows: no box or rules, headings in small spaced capitals, rows 44 high, a title and its hint each on
+      one line with an ellipsis and the whole text in a tooltip, hints that repeated the title gone; Settings' Enable logging; settings.txt
+      never written before a read worked;
+    - mice: the original G502 (format 1, its logo through 0x1300), onboard profiles P1, P2… in the footer (those G HUB turned off too,
+      turned on when picked), Restore the factory profile from the profile's own copy, Cycle profile and Task Manager in Bindings; the
+      0x8071 mice (G203 LIGHTSYNC, G502 X PLUS) lit live with Each LED; the G203 Prodigy and LIGHTSYNC in the demo, the G305's own
+      shape and the G203's on it; every live-only light sent again when a wireless mouse wakes;
+    - host mode: a mouse or G815/G915 G HUB left running from the computer goes back to its onboard profiles at load, unless G HUB or
+      LGS runs, which the status line names (found by process; no Stop button, quitting G HUB on macOS isn't safe to do from here);
+      saves and restores write nothing once G HUB took the mouse;
+    - the startup effect and demo at startup (0x8070/0x8071 NV settings) on the mouse and zones screens;
+    - the Craft (crown, layout, its keys stored with Mac shortcuts in place of Windows', a read-only backlight level, its picture) and
+      the first MX Master (the wheel's mode, natural scrolling and the thumb wheel given back, buttons remapped within 0x1B04's groups);
+    - the G19 and G19s on the G510's screen, and the G keys of both acting: G-Lite posts each binding with CGEvent (Accessibility),
+      and on the G19 an active event tap swallows the F key that comes with a key G-Lite takes;
+    - reports: 0x1300, 0x1C00, 0x2100, 0x4531, 0x4600, 0x6501, every NV setting, the Logitech software running, the profiles shown.
 
 ## Tested on real devices
 
@@ -134,6 +151,8 @@ Everything else has only run against the fake devices (`mac/Sources/Fake.swift`)
    its Report, to compare with the Windows report of the same device.
 2. Then each screen with its device, starting with what's read only, then a live change, then a save.
 3. The ISO case of the Game view's legends (macOS swaps the key left of 1 and the one beside the left Shift on an ISO keyboard).
+4. A G510 or G19 with a G key bound: does the binding post, is the G19's F key swallowed, does Default still type it.
+5. A mouse G HUB left in host mode, with G HUB quit: does its screen put it back on its onboard profiles.
 
 ### Known differences from Windows
 
@@ -147,7 +166,11 @@ Everything else has only run against the fake devices (`mac/Sources/Fake.swift`)
 - A click on a zone keyboard's picture doesn't pick its zone (Windows' does); the G560's picture does.
 - Picking an effect for one zone of a G512, G513, G PRO, G410, G810 or G910 while a per-key effect runs on All: the per-key effect
   sets every zone to Off again every 2 s, which overrides that zone (not checked against Windows).
-- Settings has no Services box (G HUB, Logitech Gaming Software, Logi Options+ stopped and started): those are Windows services.
+- Settings has no Services box (G HUB, Logitech Gaming Software, Logi Options+ stopped and started): those are Windows services. So
+  a mouse in host mode shows no Stop button, and its screen isn't read again by itself when G HUB quits.
+- Logs stays in the sidebar; Windows moved it into Settings (Show logs).
+- The Craft's key actions use Mac shortcuts (Screenshot, Show desktop, Mission Control, Lock screen, Force Quit) in place of Windows'
+  Calculator, Print Screen, Win+D, Win+Tab, Win+L and Task Manager; a key Windows set still shows by its keys.
 - A device with 0x40A0 and a coarse battery (the K295) gets the other devices' screen instead of Windows' info page with its media keys.
 - When idle is hidden while a live effect runs, since a live effect isn't saved.
 
@@ -160,7 +183,7 @@ Everything else has only run against the fake devices (`mac/Sources/Fake.swift`)
 
 ## Keeping it in step with Windows
 
-- Last synced with Windows at `1a8eebb` (the MX keyboards, 2026-11-26), merged from `csmarvz/g-lite` (`upstream`). The next sync starts
+- Last synced with Windows at `f9abf48` (0.1.3-beta, 2026-11-30), merged from `csmarvz/g-lite` (`upstream`). The next sync starts
   from `git log main..upstream/main`.
 - A change to the C# protocol code goes to the same place in the Swift (the file headers say which C# file each one comes from).
 - A new golden-bytes check in `app/SelfTest.cs` gets its twin in `mac/Sources/SelfTest.swift`.

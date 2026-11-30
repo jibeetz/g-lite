@@ -10,6 +10,15 @@ static class Log
     public static int Version;
     static readonly object gate = new object();
     const int Max = 512 * 1024;
+    // Read once: Write runs for every message sent.
+    static bool on = ReadOn();
+
+    // On when settings.txt can't be read (locked by a sync client): a throw here would break Log for the whole run.
+    static bool ReadOn()
+    {
+        try { return Settings.Get("log") != "0"; }
+        catch (Exception) { return true; }
+    }
 
     public class Line
     {
@@ -22,6 +31,9 @@ static class Log
     {
         get { return Path.Combine(Path.GetDirectoryName(File), Path.GetFileNameWithoutExtension(File) + ".old.txt"); }
     }
+
+    // Settings' Enable logging, on by default. Off, nothing is written; the log already there stays.
+    public static bool On { get { return on; } set { on = value; Settings.Set("log", value ? "1" : "0"); } }
 
     public static void Add(string who, string kind, string text) { Write(who, kind, text, ""); }
 
@@ -56,6 +68,7 @@ static class Log
 
     static void Write(string who, string kind, string text, string result)
     {
+        if (!on) return;
         var line = string.Join("\t",
             DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture), OneLine(who), kind, OneLine(text), result);
         lock (gate)

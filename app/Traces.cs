@@ -286,6 +286,8 @@ static class Traces
     }
 
     static Script last;
+    // Whether the traces' G HUB runs (LogitechSoftware.Running); its Stop ends it.
+    static bool hostRunning;
 
     static string G515()
     {
@@ -426,9 +428,16 @@ static class Traces
             script.Press("Clear");
             script.Click("K");
             script.Pick("View", "Settings");
-            script.Do("G HUB takes the keyboard off its onboard profiles", () => { keyboard.Modes.Add(2); page.CheckKeyboard(); });
+            script.Do("G HUB takes the keyboard off its onboard profiles", () =>
+            {
+                hostRunning = true;
+                keyboard.Modes.Add(2);
+                page.CheckKeyboard();
+            });
             script.Pick("Effect", "Breathe");
-            script.Do("G HUB closes", () => { keyboard.Modes.Add(1); page.CheckKeyboard(); });
+            script.Do("G HUB closes", () => { hostRunning = false; keyboard.Modes.Add(1); page.CheckKeyboard(); });
+            script.Do("G HUB takes it again", () => { hostRunning = true; keyboard.Modes.Add(2); page.CheckKeyboard(); });
+            script.Press("Stop G HUB");
             script.Pick("Effect", "Wave");
             script.Pick("Direction", "Up");
             script.Do("quit", () => page.Exiting());
@@ -653,6 +662,35 @@ static class Traces
         }
     }
 
+    // The G19 on the G510's screen: its colour in feature 07, its M keys lit in 05, 12 G keys and no Game mode switch to read.
+    static string G19()
+    {
+        var found = new FoundDevice
+        {
+            Key = "trace|g19", Name = "G19 Gaming Keyboard", Kind = "keyboard", Link = "USB", Index = 0xFF,
+            PlainHid = true, HasVendorCollection = true, Path = @"\\?\hid#vid_046d&pid_c229&mi_01&col02"
+        };
+        using (var script = Begin(() => DeviceTable.For(found).Make(found, FakeG510.G19())))
+        {
+            script.Press("Color FF2020");
+            script.Slide("Brightness", 50);
+            script.Pick("Effect", "Off");
+            script.Pick("Effect", "Static");
+            script.Pick("M key", "M2");
+            script.Press("Color 3080FF");
+            script.Pick("View", "Bindings");
+            script.Pick("G12", "Volume up");
+            script.Pick("G11", "Disabled");
+            script.Press("Reset the G keys");
+            script.Pick("G1", "Mute");
+            script.Pick("View", "Game");
+            script.Pick("View", "Settings");
+            script.Pick("M key", "M1");
+            script.Press("Revert changes");
+            return script.Text;
+        }
+    }
+
     static string G560()
     {
         var found = new FoundDevice
@@ -780,6 +818,102 @@ static class Traces
             return first + "reopen on a device that forgot\n" + script.Text;
     }
 
+    // What every device screen shares (DevicePage), on an MX Master: a setting the mouse refuses, a preset, a screen not shown that
+    // reads the mouse to send that preset again (LoadToSendAgain), the mouse switched away and lost mid-change then found by a scan
+    // (SetFound), and switched away and reported back by the receiver (Reconnected).
+    static string Session()
+    {
+        var found = new FoundDevice
+        {
+            Key = "trace|session", Name = "MX Master 3S", Kind = "mouse", Link = "Bolt receiver", Index = 2,
+            Features = new[] { 0x0001, 0x0003, 0x0005, 0x1004, 0x1814, 0x1815, 0x2110, 0x2121, 0x2150, 0x2201 }
+        };
+        var device = new FakeOther { RefuseDpi = true };
+        using (var script = Begin(() => DeviceTable.For(found).Make(found, device)))
+        {
+            var page = (DevicePage)script.Page;
+            script.Slide("Speed", 36);
+            script.Press("Invert scrolling");
+            script.Menu("More preset actions", "Save as new preset…");
+            script.Type("Work");
+            script.Press("Save");
+            script.Do("another screen for the mouse, not shown, reads it to send its preset again", () =>
+            {
+                Settings.Remove("device." + found.SettingsKey);
+                var other = (DevicePage)DeviceTable.For(found).Make(found, new FakeOther());
+                other.LoadToSendAgain();
+                // Its read, then the preset it picks again and sends, each finishing on the UI thread.
+                for (int i = 0; i < 3; i++)
+                {
+                    other.Queue.Wait(5000);
+                    for (int j = 0; j < 20; j++) { Application.DoEvents(); Thread.Sleep(5); }
+                }
+                other.Dispose();
+            });
+            script.Pick("Computer", "2: MacBook");
+            script.Press("Switch");
+            script.Do("the mouse is out of reach", () => device.Away = true);
+            script.Press("Invert scrolling");
+            script.Do("a scan finds it again", () => { device.Away = false; page.SetFound(found); });
+            script.Pick("Computer", "1: Desk PC");
+            script.Press("Switch");
+            script.Do("the receiver says the mouse is back", () => page.Reconnected());
+            return script.Text;
+        }
+    }
+
+    // The Screen effect's frames on a G515, the G560 and a Litra, from made-up samples (ScreenCapture.TestSample) and each screen's
+    // own Tick (its timer doesn't run in the traces): the first frame is sent, the next one moved too little to send, the last one
+    // moved enough. Each zone's colour is the frame's, a little darker zone by zone.
+    static string ScreenFrames()
+    {
+        var frames = new[] { 0x806040, 0x826242, 0x2050C0 };
+        int frame = 0;
+        ScreenCapture.TestSample = count => Enumerable.Range(0, count)
+            .Select(zone => frames[frame] - zone * 0x080808)
+            .ToArray();
+        try
+        {
+            var keyboard = new FoundDevice
+            {
+                Key = "trace|screenframes515", Name = "G515 LIGHTSPEED TKL", Kind = "keyboard", Link = "LIGHTSPEED", Index = 1,
+                WirelessId = 0x40B4, Features = Keyboard
+            };
+            var speakers = new FoundDevice
+            {
+                Key = "trace|screenframes560", Name = "G560 Gaming Speaker", Kind = "device", Link = "USB", Index = 0xFF,
+                Features = new[] { 0x0001, 0x0003, 0x0005, 0x8070, 0x8010, 0x8310, 0x8320, 0x8040, 0x8305 }
+            };
+            var light = new FoundDevice
+            {
+                Key = "trace|screenframeslitra", Name = "Litra Beam LX", Kind = "light", Link = "USB", Index = 0xFF,
+                Features = new[] { 0x0001, 0x0003, 0x0005, 0x1990, 0x8040, 0x8071, 0x8081 }
+            };
+            Action<int> pick = which => frame = which;
+            return "G515\n" + Frames(keyboard, new FakeHidpp(), pick, false)
+                + "G560\n" + Frames(speakers, new FakeSpeaker(), pick, false)
+                + "Litra Beam LX\n" + Frames(light, new FakeLight(), pick, true);
+        }
+        finally { ScreenCapture.TestSample = null; }
+    }
+
+    static string Frames(FoundDevice found, Hidpp device, Action<int> pick, bool backLight)
+    {
+        using (var script = Begin(() => DeviceTable.For(found).Make(found, device)))
+        {
+            if (backLight) script.Press("Back light on");
+            script.Pick("Effect", "Screen");
+            var tick = script.Page.GetType().GetMethod("Tick", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            string[] names = { "first", "moved too little", "moved" };
+            for (int i = 0; i < names.Length; i++)
+            {
+                int which = i;
+                script.Do("a frame, " + names[i], () => { pick(which); tick.Invoke(script.Page, null); });
+            }
+            return script.Text;
+        }
+    }
+
     static string MxKeys()
     {
         var found = new FoundDevice
@@ -847,6 +981,71 @@ static class Traces
                     ((OtherDevicePage)script.Page).ReleaseKeys();
                 });
                 return first + "with Logi Options+ stopped\n" + script.Text;
+            }
+        }
+        finally { OtherDevicePage.OptionsPlusStopped = () => false; }
+    }
+
+    // The Craft (docs/reports/craft-4066.txt): its keys and crown given back from Logi Options+ when the screen opens, its backlight
+    // only on and off (0x1982 v0), the crown's ratchet, its layout for this computer; then its keys (0x1C00): one given a media key,
+    // one a recorded shortcut, each stored after a backup, one given its own back, and the factory ones restored from the backups menu.
+    static string Craft()
+    {
+        var found = new FoundDevice
+        {
+            Key = "trace|craft", Name = "Craft Advanced Keyboard", Kind = "keyboard", Link = "Unifying", Index = 1,
+            Features = new[] { 0x0001, 0x0003, 0x0005, 0x1000, 0x1814, 0x1815, 0x1982, 0x1B04, 0x1C00, 0x40A3, 0x4521, 0x4531, 0x4600 }
+        };
+        var device = FakeOther.Craft();
+        device.CrownReporting = 2;
+        OtherDevicePage.OptionsPlusStopped = () => true;
+        try
+        {
+            using (var script = Begin(() => DeviceTable.For(found).Make(found, device)))
+            {
+                var page = (OtherDevicePage)script.Page;
+                script.Pick("Crown mode", "Free spin");
+                script.Pick("Layout", "macOS");
+                script.Press("Backlight");
+                script.Press("Revert changes");
+                script.Pick("View", "Bindings");
+                script.Pick("Mute", "Play or pause");
+                script.Pick("Calculator", "Keystroke…");
+                script.Do("keys Ctrl + Shift + C", () => page.RecordedKeys(Keys.Control | Keys.Shift | Keys.C));
+                script.Pick("Mute", "Default");
+                script.Menu("Backups of the keyboard's key assignments", "Restore the factory key assignments");
+                return script.Text;
+            }
+        }
+        finally { OtherDevicePage.OptionsPlusStopped = () => false; }
+    }
+
+    // The first MX Master (docs/reports/mxmaster-4069.txt): its thumb wheel and buttons given back from Logi Options+ when the screen
+    // opens, its wheel mode, natural scrolling (0x6501), two buttons remapped (0x1B04 fn 3), sent again when it resets and connects
+    // again, then one back to its own action.
+    static string MxMasterOriginal()
+    {
+        var found = new FoundDevice
+        {
+            Key = "trace|mxmasteroriginal", Name = "Wireless Mouse MX Master", Kind = "mouse", Link = "Unifying", Index = 1,
+            Features = new[] { 0x0001, 0x0003, 0x0005, 0x1000, 0x1814, 0x1B04, 0x2100, 0x2110, 0x2121, 0x2201, 0x6501 }
+        };
+        var device = FakeOther.MxMaster();
+        device.DivertedGestures = 0x01;
+        OtherDevicePage.OptionsPlusStopped = () => true;
+        try
+        {
+            using (var script = Begin(() => DeviceTable.For(found).Make(found, device)))
+            {
+                var page = (DevicePage)script.Page;
+                script.Pick("Wheel mode", "Free spin");
+                script.Press("Natural scrolling");
+                script.Pick("View", "Bindings");
+                script.Pick("Back", "Forward");
+                script.Pick("Gesture button", "Middle click");
+                script.Do("the mouse resets and connects again", () => { device.Remaps = new int[8]; page.Reconnected(); });
+                script.Pick("Back", "Back");
+                return script.Text;
             }
         }
         finally { OtherDevicePage.OptionsPlusStopped = () => false; }
@@ -1139,6 +1338,108 @@ static class Traces
         }
     }
 
+    // The original G502, wired: profile format 1 in 256-byte sectors, three profiles in the footer (P1 to P3), each saved and restored
+    // from its own factory copy, and the mouse's own profile switch (0x8100 event fn 0).
+    static string ProteusCore()
+    {
+        var device = FakeMouse.ProteusCore();
+        var found = new FoundDevice
+        {
+            Key = "trace|g502core", Name = "Tunable FPS Gaming Mouse G502", Kind = "mouse", Models = "USB C07D",
+            Link = "USB", Index = 0xFF, Features = new[] { 0x0001, 0x0003, 0x0005, 0x1300, 0x2201, 0x8060, 0x8100, 0x8110 }
+        };
+        using (var script = Begin(() => DeviceTable.For(found).Make(found, device)))
+        {
+            script.Pick("Effect", "Breathe");
+            script.Slide("Brightness", 40);
+            script.Slide("Speed", 80);
+            script.Pick("Effect", "Static");
+            script.Pick("Effect", "Off");
+            script.Pick("DPI stage", "3200");
+            script.Slide("DPI", 40);
+            script.Pick("Report rate", "500");
+            script.Press("Save to P1");
+            script.Pick("Onboard profile", "P3");
+            script.Pick("DPI stage", "8800");
+            script.Slide("DPI", 50);
+            script.Pick("Onboard profile", "P2");
+            script.Pick("Onboard profile", "P3");
+            script.Pick("DPI stage", "10250");
+            script.Slide("DPI", 30);
+            script.Press("Save to P3");
+            script.Menu("Backups", "Restore the factory profile to P3");
+            script.Do("the mouse's profile button", () =>
+            {
+                device.Call(device.FeatureIndex(0x8100), 3, 0x00, 0x02);
+                ((MousePage)script.Page).Heard(device.FeatureIndex(0x8100), 0);
+            });
+            script.Do("the screen left", () => ((MousePage)script.Page).Hidden());
+            return script.Text;
+        }
+    }
+
+    // A G Pro Wireless as G HUB left it, five profiles with only P1 on: all five in the footer, P2 picked, which turns it on in the
+    // directory before it runs, then saved.
+    static string ProWirelessSlots()
+    {
+        var device = FakeMouse.ProWireless();
+        var found = new FoundDevice
+        {
+            Key = "trace|gproslots", Name = "G Pro Wireless Gaming Mouse", Kind = "mouse", Link = "LIGHTSPEED", Index = 1,
+            WirelessId = 0x4079, Features = new[] { 0x0001, 0x0003, 0x0005, 0x1001, 0x2201, 0x8060, 0x8070, 0x8100 }
+        };
+        using (var script = Begin(() => DeviceTable.For(found).Make(found, device)))
+        {
+            script.Pick("Onboard profile", "P2");
+            script.Do("check the directory: P1 and P2 on, P3 to P5 off, a valid CRC", () =>
+            {
+                var directory = device.Sectors[0x0000];
+                if (!MouseProtocol.Valid(directory) || !directory.Take(20).SequenceEqual(FakeHidpp.Hex("000101FF000201FF000300FF000400FF000500FF")))
+                    throw new InvalidOperationException("the directory holds " + BitConverter.ToString(directory.Take(20).ToArray()));
+            });
+            script.Pick("DPI stage", "3200");
+            script.Press("Save to P2");
+            script.Pick("Onboard profile", "P1");
+            script.Pick("Onboard profile", "P2");
+            return script.Text;
+        }
+    }
+
+    // A G Pro Wireless G HUB left in host mode: while G HUB runs, the screen says so and its Stop G HUB stops it, then the mouse is
+    // switched back to its onboard profiles; G HUB taking it again before a save leaves the profile unwritten and the edit kept,
+    // saved once Settings stopped G HUB; once G HUB is gone, opening the screen switches it back.
+    static string ProWirelessHost()
+    {
+        var found = new FoundDevice
+        {
+            Key = "trace|gprohost", Name = "G Pro Wireless Gaming Mouse", Kind = "mouse", Link = "LIGHTSPEED", Index = 1,
+            WirelessId = 0x4079, Features = new[] { 0x0001, 0x0003, 0x0005, 0x1001, 0x2201, 0x8060, 0x8070, 0x8100 }
+        };
+        var device = FakeMouse.ProWireless();
+        device.Mode = 2;
+        hostRunning = true;
+        string first;
+        using (var script = Begin(() => DeviceTable.For(found).Make(found, device)))
+        {
+            script.Press("Stop G HUB");
+            script.Pick("DPI stage", "3200");
+            script.Do("G HUB starts and takes the mouse", () => { hostRunning = true; device.Mode = 2; });
+            script.Press("Save to P1");
+            script.Do("Settings stops G HUB", () => { hostRunning = false; LogitechSoftware.ReportStopped("ghub"); });
+            script.Press("Save to P1");
+            script.Do("check the picked stage is saved as P1's default", () =>
+            {
+                if (device.Sectors[1][MouseProtocol.DefaultStageAt] != 3)
+                    throw new InvalidOperationException("P1's default stage is " + device.Sectors[1][MouseProtocol.DefaultStageAt]);
+            });
+            first = script.Text;
+        }
+        hostRunning = false;
+        var again = FakeMouse.ProWireless();
+        again.Mode = 2;
+        using (var script = Begin(() => DeviceTable.For(found).Make(found, again))) return first + "with G HUB stopped\n" + script.Text;
+    }
+
     // Read only: feature reports F0 and the active mode's, every control off, 20 buttons in the Bindings view.
     static string G600()
     {
@@ -1157,6 +1458,81 @@ static class Traces
             script.Pick("View", "Bindings");
             return script.Text;
         }
+    }
+
+    // The startup effect, kept on the mouse: a G203 LIGHTSYNC (C092) with its lights on 0x8071 (lghub-linux), then a mouse on 0x8070.
+    static string Startup()
+    {
+        var text = "";
+        var rgb = new FakeMouse { Rgb = true };
+        var lightsync = new FoundDevice
+        {
+            Key = "trace|g203", Name = "G203 LIGHTSYNC Gaming Mouse", Kind = "mouse", Link = "USB", Index = 0xFF,
+            Features = new[] { 0x0001, 0x0003, 0x0005, 0x2201, 0x8060, 0x8071, 0x8100 }
+        };
+        var colors = (byte[])rgb.StartupColors.Clone();
+        using (var script = Begin(() => DeviceTable.For(lightsync).Make(lightsync, rgb)))
+        {
+            script.Press("Startup effect");
+            script.Press("Demo at startup");
+            text += script.Text + "startup effect " + rgb.StartupState + ", demo " + rgb.DemoState + ", colours "
+                + (rgb.StartupColors.SequenceEqual(colors) ? "kept" : "changed") + "\n";
+        }
+        var led = new FakeMouse { LedStartup = true };
+        var g502 = new FoundDevice
+        {
+            Key = "trace|g502hero", Name = "G502 HERO Gaming Mouse", Kind = "mouse", Link = "USB", Index = 0xFF,
+            Features = new[] { 0x0001, 0x0003, 0x0005, 0x2201, 0x8060, 0x8070, 0x8100 }
+        };
+        using (var script = Begin(() => DeviceTable.For(g502).Make(g502, led)))
+        {
+            script.Press("Startup effect");
+            script.Press("Startup effect");
+            script.Press("Demo at startup");
+            text += script.Text + "startup effect " + led.StartupState + ", demo " + led.DemoState + "\n";
+        }
+        var g413 = FakeSpeaker.G413Silver();
+        var keyboard = new FoundDevice
+        {
+            Key = "trace|g413startup", Name = "G413 Silver Mechanical Gaming Keyboard", Kind = "keyboard", Link = "USB", Index = 0xFF,
+            Features = new[] { 0x0001, 0x0003, 0x0005, 0x4522, 0x4540, 0x8070 }
+        };
+        using (var script = Begin(() => DeviceTable.For(keyboard).Make(keyboard, g413)))
+        {
+            script.Press("Startup effect");
+            text += script.Text + "state " + g413.StartupState + "\n";
+        }
+        return text;
+    }
+
+    // A G203 LIGHTSYNC's lights on 0x8071, and its strip's three LEDs on 0x8081 (Each LED); the light kept and sent again on open.
+    static string Lightsync()
+    {
+        var found = new FoundDevice
+        {
+            Key = "trace|lightsync", Name = "G203 LIGHTSYNC Gaming Mouse", Kind = "mouse", Link = "USB", Index = 0xFF, Models = "USB C092",
+            Features = new[] { 0x0001, 0x0003, 0x0005, 0x2201, 0x8060, 0x8071, 0x8081, 0x8100 }
+        };
+        var text = "";
+        var device = FakeMouse.G203Lightsync();
+        using (var script = Begin(() => DeviceTable.For(found).Make(found, device)))
+        {
+            script.Pick("Effect", "Static");
+            script.Press("Color FF2020");
+            script.Slide("Brightness", 50);
+            script.Pick("Effect", "Each LED");
+            script.Pick("LED", "Middle");
+            script.Press("Color 3080FF");
+            text += script.Text + "LEDs " + string.Join(" ", device.LedColors.OrderBy(pair => pair.Key)
+                .Select(pair => pair.Key + "=" + pair.Value.ToString("X6"))) + ", frames " + device.Frames + "\n";
+        }
+        var again = FakeMouse.G203Lightsync();
+        using (var script = Begin(() => DeviceTable.For(found).Make(found, again)))
+        {
+            script.Pick("Effect", "Breathe");
+            text += script.Text + "cluster " + BitConverter.ToString(again.Cluster).Replace("-", " ") + "\n";
+        }
+        return text;
     }
 
     static string Wheel()
@@ -1283,11 +1659,15 @@ static class Traces
         yield return new KeyValuePair<string, Func<string>>("g213", G213);
         yield return new KeyValuePair<string, Func<string>>("g413", G413);
         yield return new KeyValuePair<string, Func<string>>("g510", G510);
+        yield return new KeyValuePair<string, Func<string>>("g19", G19);
         yield return new KeyValuePair<string, Func<string>>("prox60", Generic);
         yield return new KeyValuePair<string, Func<string>>("litra", Litra);
         yield return new KeyValuePair<string, Func<string>>("superlight", Superlight);
         yield return new KeyValuePair<string, Func<string>>("superlight2", TraceWideDpiMouse);
         yield return new KeyValuePair<string, Func<string>>("dex", Dex);
+        yield return new KeyValuePair<string, Func<string>>("g502core", ProteusCore);
+        yield return new KeyValuePair<string, Func<string>>("gproslots", ProWirelessSlots);
+        yield return new KeyValuePair<string, Func<string>>("gprohost", ProWirelessHost);
         yield return new KeyValuePair<string, Func<string>>("g600", G600);
         yield return new KeyValuePair<string, Func<string>>("g300", G300);
         yield return new KeyValuePair<string, Func<string>>("gpro", () => Mouse("G Pro Wireless Gaming Mouse", new FakeMouse(),
@@ -1296,11 +1676,17 @@ static class Traces
             new[] { 0x0001, 0x0003, 0x0005, 0x1000, 0x2201, 0x8060, 0x8070, 0x8100 }));
         yield return new KeyValuePair<string, Func<string>>("g305live", LiveLightMouse);
         yield return new KeyValuePair<string, Func<string>>("wheel", Wheel);
+        yield return new KeyValuePair<string, Func<string>>("startup", Startup);
+        yield return new KeyValuePair<string, Func<string>>("lightsync", Lightsync);
         yield return new KeyValuePair<string, Func<string>>("buttons", Buttons);
         yield return new KeyValuePair<string, Func<string>>("g9x", G9x);
         yield return new KeyValuePair<string, Func<string>>("headset", Headset);
         yield return new KeyValuePair<string, Func<string>>("mxmaster", MxMaster);
+        yield return new KeyValuePair<string, Func<string>>("session", Session);
+        yield return new KeyValuePair<string, Func<string>>("screenframes", ScreenFrames);
         yield return new KeyValuePair<string, Func<string>>("mxkeys", MxKeys);
+        yield return new KeyValuePair<string, Func<string>>("craft", Craft);
+        yield return new KeyValuePair<string, Func<string>>("mxmasteroriginal", MxMasterOriginal);
         yield return new KeyValuePair<string, Func<string>>("mxmini", MxMini);
         yield return new KeyValuePair<string, Func<string>>("keypad", Keypad);
     }
@@ -1321,9 +1707,12 @@ static class Traces
         Directory.CreateDirectory(folder);
         // Not this PC's Logi Options+: the trace that wants it stopped says so.
         OtherDevicePage.OptionsPlusStopped = () => false;
+        LogitechSoftware.Running = () => hostRunning ? LogitechSoftware.ByIds(new[] { "ghub" }) : new List<LogitechSoftware>();
+        LogitechSoftware.StopHosts = software => { hostRunning = false; return null; };
         foreach (var trace in All())
         {
             Fresh();
+            hostRunning = false;
             Script.ShotName = trace.Key;
             var began = DateTime.UtcNow;
             string text;

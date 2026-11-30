@@ -4,25 +4,27 @@ open
   8070 fn2  00 00 FF
   8070 fn2  00 01 FF
   8070 fn2  00 02 FF
+  8070 fn0
+  8070 fn4  00 01
   4540 fn0
-  = status "" [Report] G-Lite preset=– [New…] […] View=Settings Effect=- Brightness=100 (off) Speed=0 (off) [Revert (off)]
+  = status "" [Report] G-Lite preset=– [New…] […] View=Settings Effect=- Brightness=100 (off) Speed=0 (off) Startup effect=on [Revert (off)]
 pick Effect Static
   8070 fn3  00 01 FF FF FF
-  = status "Set by G-Lite, not saved to the keyboard" [Report] G-Lite preset=– [New…] […] View=Settings Effect=Static Brightness=100 Speed=0 (off) [Revert (off)]
+  = status "Set by G-Lite, not saved to the keyboard" [Report] G-Lite preset=– [New…] […] View=Settings Effect=Static Brightness=100 Speed=0 (off) Startup effect=on [Revert (off)]
 slide Brightness 50
   8070 fn3  00 01 7F 7F 7F
-  = status "Set by G-Lite, not saved to the keyboard" [Report] G-Lite preset=– [New…] […] View=Settings Effect=Static Brightness=50 Speed=0 (off) [Revert (off)]
+  = status "Set by G-Lite, not saved to the keyboard" [Report] G-Lite preset=– [New…] […] View=Settings Effect=Static Brightness=50 Speed=0 (off) Startup effect=on [Revert (off)]
 pick Effect Breathe
   8070 fn3  00 02 7F 7F 7F 13 88 00 32
-  = status "Set by G-Lite, not saved to the keyboard" [Report] G-Lite preset=– [New…] […] View=Settings Effect=Breathe Brightness=50 Speed=79 [Revert (off)]
+  = status "Set by G-Lite, not saved to the keyboard" [Report] G-Lite preset=– [New…] […] View=Settings Effect=Breathe Brightness=50 Speed=79 Startup effect=on [Revert (off)]
 slide Speed 80
   8070 fn3  00 02 7F 7F 7F 12 C0 00 32
-  = status "Set by G-Lite, not saved to the keyboard" [Report] G-Lite preset=– [New…] […] View=Settings Effect=Breathe Brightness=50 Speed=80 [Revert (off)]
+  = status "Set by G-Lite, not saved to the keyboard" [Report] G-Lite preset=– [New…] […] View=Settings Effect=Breathe Brightness=50 Speed=80 Startup effect=on [Revert (off)]
 pick Effect Audio
-  = status "Set by G-Lite, not saved to the keyboard" [Report] G-Lite preset=– [New…] […] View=Settings Effect=Audio Brightness=50 Speed=80 (off) [Revert (off)]
+  = status "Set by G-Lite, not saved to the keyboard" [Report] G-Lite preset=– [New…] […] View=Settings Effect=Audio Brightness=50 Speed=80 (off) Startup effect=on [Revert (off)]
 pick Effect Off
   8070 fn3
-  = status "Set by G-Lite, not saved to the keyboard" [Report] G-Lite preset=– [New…] […] View=Settings Effect=Off Brightness=50 (off) Speed=80 (off) [Revert (off)]
+  = status "Set by G-Lite, not saved to the keyboard" [Report] G-Lite preset=– [New…] […] View=Settings Effect=Off Brightness=50 (off) Speed=80 (off) Startup effect=on [Revert (off)]
 pick View Game
   = status "Set by G-Lite, not saved to the keyboard" [Report] G-Lite preset=– [New…] […] View=Game Game mode keys=- [Clear (off)] [Revert (off)]
 click K
@@ -40,7 +42,7 @@ click K
   4522 fn1  1A
   = status "Set by G-Lite, not saved to the keyboard" [Report] G-Lite preset=– [New…] […] View=Game Game mode keys=W [Clear] [Revert (off)]
 pick View Settings
-  = status "Set by G-Lite, not saved to the keyboard" [Report] G-Lite preset=– [New…] […] View=Settings Effect=Off Brightness=50 (off) Speed=80 (off) [Revert (off)]
+  = status "Set by G-Lite, not saved to the keyboard" [Report] G-Lite preset=– [New…] […] View=Settings Effect=Off Brightness=50 (off) Speed=80 (off) Startup effect=on [Revert (off)]
 open
   4522 fn3
   4522 fn1  1A
@@ -49,6 +51,8 @@ open
   8070 fn2  00 00 FF
   8070 fn2  00 01 FF
   8070 fn2  00 02 FF
+  8070 fn0
+  8070 fn4  00 01
   4540 fn0
   8070 fn3
   8070 fn0
@@ -56,10 +60,12 @@ open
   8070 fn2  00 00 FF
   8070 fn2  00 01 FF
   8070 fn2  00 02 FF
+  8070 fn0
+  8070 fn4  00 01
   8070 fn3
-  = status "Set by G-Lite, not saved to the keyboard" [Report] G-Lite preset=– [New…] […] View=Settings Effect=Off Brightness=50 (off) Speed=0 (off) [Revert (off)]
+  = status "Set by G-Lite, not saved to the keyboard" [Report] G-Lite preset=– [New…] […] View=Settings Effect=Off Brightness=50 (off) Speed=0 (off) Startup effect=on [Revert (off)]
 check the Game mode list is sent again
-  = status "Set by G-Lite, not saved to the keyboard" [Report] G-Lite preset=– [New…] […] View=Settings Effect=Off Brightness=50 (off) Speed=0 (off) [Revert (off)]
+  = status "Set by G-Lite, not saved to the keyboard" [Report] G-Lite preset=– [New…] […] View=Settings Effect=Off Brightness=50 (off) Speed=0 (off) Startup effect=on [Revert (off)]
 pick View Game
   = status "Set by G-Lite, not saved to the keyboard" [Report] G-Lite preset=– [New…] […] View=Game Game mode keys=W [Clear] [Revert (off)]
 press Clear

@@ -8,9 +8,9 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-[assembly: System.Reflection.AssemblyVersion("0.1.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.1.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("0.1.0-beta")]
+[assembly: System.Reflection.AssemblyVersion("0.1.3")]
+[assembly: System.Reflection.AssemblyFileVersion("0.1.3")]
+[assembly: System.Reflection.AssemblyInformationalVersion("0.1.3-beta")]
 [assembly: System.Reflection.AssemblyTitle("G-Lite")]
 [assembly: System.Reflection.AssemblyProduct("G-Lite")]
 [assembly: System.Reflection.AssemblyCompany("com.csmarvz")]
@@ -19,7 +19,9 @@ class MainWindow : Form
 {
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     const string ApprovedKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
-    const int SettingsHeader = 52, WindowWidth = 868, WindowHeight = 730, SidebarWidth = 212, SidebarInnerWidth = SidebarWidth - 20, ListTop = 32;
+    // ButtonsGap: between the device list and the sidebar's buttons at the bottom (the update's row first when it shows).
+    // EdgeGrab: how wide the strip at the sidebar's right edge that drags it is.
+    const int EdgeGrab = 6, ButtonsGap = 10, SettingsHeader = 52, WindowWidth = 868, WindowHeight = 730, SidebarWidth = 212, SidebarInnerWidth = SidebarWidth - 20, ListTop = 32;
 
     public NotifyIcon Tray;
     readonly FakeHidpp fake;
@@ -39,17 +41,17 @@ class MainWindow : Form
     int navTop;
     bool rowShown, labelShown;
     string ready;
-    readonly Control side, settingsPage, corner;
-    readonly FlatButton settingsButton, logsButton, scanButton;
+    readonly Control side, settingsPage, topLine, corner;
+    readonly FlatButton settingsButton, scanButton;
     readonly LogsPage logsPage;
     readonly System.Windows.Forms.Timer rescanSoon = new System.Windows.Forms.Timer { Interval = 1500 },
         sleepers = new System.Windows.Forms.Timer { Interval = 15000 },
         batteries = new System.Windows.Forms.Timer { Interval = 60000 };
     readonly FlatButton updateButton;
     readonly UpdatePage updatePage;
-    readonly Label checkText, themeHint, accentHint;
+    readonly Label checkText, accentHint;
     readonly SegmentedPicker themePicker, accentPicker;
-    readonly Toggle runToggle, checkToggle, autoToggle;
+    readonly Toggle runToggle, checkToggle, autoToggle, logToggle;
     KeyboardView view;
     readonly bool demo;
     string available;
@@ -59,7 +61,7 @@ class MainWindow : Form
     bool trayLight;
     float scale = 1;
     FormWindowState shownState = FormWindowState.Normal;
-    bool built;
+    bool built, rescaling;
 
 
     public MainWindow(FakeHidpp fake)
@@ -81,31 +83,27 @@ class MainWindow : Form
         {
             if (e.Button == MouseButtons.Left && e.X < 60 * Ui.DpiScale) ToggleView();
         };
-        deviceList = Ui.Add(side, new DeviceList(), 0, ListTop, SidebarWidth - 1, 400);
+        // Short of the sidebar's right edge, which drags its width (SidebarDrag).
+        deviceList = Ui.Add(side, new DeviceList(), 0, ListTop, SidebarWidth - EdgeGrab, 400);
+        deviceList.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
         noneText = Ui.Text(deviceList.Sheet, "Scanning devices…", 18, 4, () => Theme.Dim, 9f);
 
         int bottom = WindowHeight - 14 - 36;
         var quit = Ui.Add(side, new FlatButton { Style = ButtonStyle.Ghost, Icon = "power", Text = "Quit" },
             10, bottom, SidebarInnerWidth, 36);
-        quit.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
-        quit.Click += (s, e) => { HidePanel(); WaitAll(); Application.Exit(); };
+        quit.Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+        quit.Click += (s, e) => Quit();
         quit.TabIndex = 103;
         bottom -= 40;
         settingsButton = Ui.Add(side, new FlatButton { Style = ButtonStyle.Ghost, Icon = "gear", Text = "Settings" },
             10, bottom, SidebarInnerWidth, 36);
-        settingsButton.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+        settingsButton.Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
         settingsButton.Click += (s, e) => ShowSettings();
         settingsButton.TabIndex = 102;
         bottom -= 40;
-        logsButton = Ui.Add(side, new FlatButton { Style = ButtonStyle.Ghost, Icon = "lines", Text = "Logs" },
-            10, bottom, SidebarInnerWidth, 36);
-        logsButton.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
-        logsButton.Click += (s, e) => ShowLogs();
-        logsButton.TabIndex = 101;
-        bottom -= 40;
         scanButton = Ui.Add(side, new FlatButton { Style = ButtonStyle.Ghost, Icon = "refresh", Text = "Scan for devices" },
             10, bottom, SidebarInnerWidth, 36);
-        scanButton.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+        scanButton.Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
         scanButton.Click += (s, e) => Rescan();
         scanButton.TabIndex = 100;
         if (demo)
@@ -114,24 +112,31 @@ class MainWindow : Form
             view = new KeyboardView(fake, KeyLayout.Load("g515-tkl.json"));
             var show = Ui.Add(side, new FlatButton { Style = ButtonStyle.Ghost, Icon = "keyboard", Text = "Show keyboard" },
                 10, bottom, SidebarInnerWidth, 36);
-            show.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+            show.Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
             show.Click += (s, e) => { if (view.Visible) view.Hide(); else ShowView(); };
             view.VisibleChanged += (s, e) => { show.Text = view.Visible ? "Hide keyboard" : "Show keyboard"; wantView = view.Visible; };
         }
         updateButton = Ui.Add(side,
             new FlatButton { Style = ButtonStyle.Solid, Icon = "download", Text = "Update available", Visible = false },
             10, bottom - 40, SidebarInnerWidth, 36);
-        updateButton.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+        updateButton.Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
         updateButton.Click += (s, e) => { if (ready != null) Restart(); else ShowUpdatePage(false); };
         updateButton.TabIndex = 99;
         navTop = bottom;
+        // A line along the sidebar's right edge, from below the pages' rounded corner, whose arc carries it on.
+        side.Paint += (s, e) =>
+        {
+            using (var pen = new Pen(Theme.Border)) e.Graphics.DrawLine(pen, side.Width - 1, corner.Height, side.Width - 1, side.Height);
+        };
+        side.Resize += (s, e) => side.Invalidate();
+        SidebarDrag();
         readyText = Ui.Text(side, "", 18, bottom - 40 - 20, () => Theme.Dim, 8.25f);
         readyText.AutoSize = false;
         readyText.AutoEllipsis = true;
         readyText.Size = new Size(SidebarInnerWidth - 8, 16);
         readyText.Cursor = Cursors.Hand;
         readyText.Visible = false;
-        readyText.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+        readyText.Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
         readyText.Click += (s, e) => ShowUpdatePage(false);
         FitList();
 
@@ -143,6 +148,10 @@ class MainWindow : Form
 
         settingsPage = Ui.Add(this, new Control { Visible = false }, SidebarWidth, 0, WindowWidth - SidebarWidth, WindowHeight);
         Ui.Style(settingsPage, () => settingsPage.BackColor = Theme.Background);
+        settingsPage.Paint += (s, e) =>
+        {
+            using (var pen = new Pen(Theme.Border)) e.Graphics.DrawLine(pen, 0, S(SettingsHeader) - 1, settingsPage.Width, S(SettingsHeader) - 1);
+        };
         // The title stays while the rest scrolls.
         var settings = Ui.Add(settingsPage, new ScrollPanel(), 0, SettingsHeader, WindowWidth - SidebarWidth, WindowHeight - SettingsHeader);
         settings.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
@@ -151,6 +160,7 @@ class MainWindow : Form
         updatePage = Ui.Add(this, new UpdatePage(), SidebarWidth, 0, WindowWidth - SidebarWidth, WindowHeight);
         if (demo) updatePage.Fetch = DemoChangelog;
         updatePage.BackClicked = ShowSettings;
+        logsPage.BackClicked = ShowSettings;
         updatePage.CheckClicked = () => CheckUpdates(true);
         updatePage.InstallClicked = Install;
         updatePage.RestartClicked = Restart;
@@ -167,52 +177,63 @@ class MainWindow : Form
         const int rowHeight = Ui.RowHeight;
         int sectionTop = 12;
         var look = Rows.Section(settings.Sheet, "Appearance", ref sectionTop, new RoundedBox(), 2 * rowHeight);
-        themeHint = Rows.Row(look, 0, "Theme", "").Hint;
+        Rows.Row(look, 0, "Theme", "");
         themePicker = Ui.Add(look, new SegmentedPicker { Items = new[] { "System", "Dark", "Light" }, AccessibleName = "Theme" },
-            616 - 14 - 240, 16, 240, 32);
+            Rows.Width - Rows.Inset - 240, (rowHeight - 32) / 2, 240, 32);
         themePicker.Picked += i => { Theme.Mode = Theme.Modes[i]; ShowThemeHint(); };
         accentHint = Rows.Row(look, rowHeight, "Accent color", "").Hint;
         accentPicker = Ui.Add(look, new SegmentedPicker { Items = new[] { "G-Lite", "Windows", "Custom" }, AccessibleName = "Accent color" },
-            616 - 14 - 240, rowHeight + 16, 240, 32);
+            Rows.Width - Rows.Inset - 240, rowHeight + (rowHeight - 32) / 2, 240, 32);
         // Custom opens the colour dialog, again when it's already picked.
         accentPicker.Picked += i => { if (i == 2) ChooseAccent(); else Theme.AccentMode = Theme.Accents[i]; ShowThemeHint(); };
 
         var updatesBox = Rows.Section(settings.Sheet, "Updates", ref sectionTop, new RoundedBox(), 3 * rowHeight);
-        Rows.Row(updatesBox, 0, "Check for updates", "Looks for a new release on GitHub when G-Lite starts");
-        checkToggle = Ui.Add(updatesBox, new Toggle { Checked = Updater.CheckForUpdates, AccessibleName = "Check for updates" },
-            616 - 14 - 40, 21, 40, 22);
+        Rows.Row(updatesBox, 0, "Check for updates automatically", "");
+        checkToggle = Ui.Add(updatesBox, new Toggle { Checked = Updater.CheckForUpdates, AccessibleName = "Check for updates automatically" },
+            Rows.Width - Rows.Inset - 40, (rowHeight - 22) / 2, 40, 22);
         checkToggle.Changed += () => Updater.CheckForUpdates = checkToggle.Checked;
-        Rows.Row(updatesBox, rowHeight, "Install updates automatically", "Otherwise G-Lite asks first");
+        Rows.Row(updatesBox, rowHeight, "Install updates automatically", "");
         autoToggle = Ui.Add(updatesBox, new Toggle { Checked = Updater.Auto, AccessibleName = "Install updates automatically" },
-            616 - 14 - 40, rowHeight + 21, 40, 22);
+            Rows.Width - Rows.Inset - 40, rowHeight + (rowHeight - 22) / 2, 40, 22);
         autoToggle.Changed += () => Updater.Auto = autoToggle.Checked;
         checkText = Rows.Row(updatesBox, 2 * rowHeight, "Version " + Application.ProductVersion, "").Hint;
-        checkText.AutoSize = false;
-        checkText.AutoEllipsis = true;
-        checkText.Size = new Size(616 - 14 - 180 - 14 - 14, 18);
-        var checkNow = Ui.Add(updatesBox, new FlatButton { Text = "Check for updates" }, 616 - 14 - 180, 2 * rowHeight + 16, 180, 32);
+        var checkNow = Ui.Add(updatesBox, new FlatButton { Text = "Check for updates" }, Rows.Width - Rows.Inset - 180, 2 * rowHeight + (rowHeight - 32) / 2, 180, 32);
         checkNow.Click += (s, e) => { ShowUpdatePage(true); CheckUpdates(true); };
 
         var start = Rows.Section(settings.Sheet, "Startup", ref sectionTop, new RoundedBox(), rowHeight);
-        Rows.Row(start, 0, "Run on startup", "Starts in the tray when you sign in to Windows");
-        runToggle = Ui.Add(start, new Toggle { AccessibleName = "Run on startup" }, 616 - 14 - 40, 21, 40, 22);
+        Rows.Row(start, 0, "Run on startup", "");
+        runToggle = Ui.Add(start, new Toggle { AccessibleName = "Run on startup" }, Rows.Width - Rows.Inset - 40, (rowHeight - 22) / 2, 40, 22);
         runToggle.Changed += () => SetStartup(runToggle.Checked);
 
         var services = new ServicesBox(demo);
         // Keys Logi Options+ diverted are dead once it's gone (docs/mx-key-bindings.md).
-        services.Stopped += id => { if (id == "optionsplus") foreach (var page in pages.Values.OfType<OtherDevicePage>()) page.ReleaseKeys(); };
+        LogitechSoftware.Stopped += id => { if (id == "optionsplus") foreach (var page in pages.Values.OfType<OtherDevicePage>()) page.ReleaseKeys(); };
         Rows.Section(settings.Sheet, "Services", ref sectionTop, services, ServicesBox.DesignHeight);
+
+        var logsBox = Rows.Section(settings.Sheet, "Logs", ref sectionTop, new RoundedBox(), 2 * rowHeight);
+        Rows.Row(logsBox, 0, "Enable logging", "");
+        logToggle = Rows.Toggle(logsBox, 0, "Enable logging");
+        logToggle.Changed += () => Log.On = logToggle.Checked;
+        Rows.Row(logsBox, rowHeight, "Logs", "");
+        var showLogs = Rows.Place(logsBox, rowHeight, new FlatButton { Icon = "lines", Text = "Show logs" }, 180, 32);
+        showLogs.Click += (s, e) => ShowLogs();
         settings.Fit(sectionTop);
 
-        foreach (var page in new Control[] { empty, settingsPage, logsPage, updatePage }) Watch(page);
-        // The pages' top left corner is rounded into the sidebar and the title bar, which share a colour.
-        corner = Ui.Add(this, new Control(), SidebarWidth, 0, 8, 8);
+        foreach (var page in new Control[] { empty, settingsPage, logsPage, updatePage }) { Ui.Stretch(page); Watch(page); }
+        // The pages' top left corner is rounded into the sidebar and the title bar, which share a colour, its arc in the border's
+        // colour, from the sidebar's line to the one along the top of the pages (topLine). One pixel into the sidebar, so the arc
+        // starts on its line. Both are kept on top of the pages and placed by PlaceTop.
+        corner = Ui.Add(this, new Control(), SidebarWidth - 1, 0, 8, 8);
         corner.Paint += (s, e) =>
         {
             e.Graphics.Clear(Theme.Sidebar);
             e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             using (var brush = new SolidBrush(Theme.Background)) e.Graphics.FillEllipse(brush, 0, 0, 2 * corner.Width, 2 * corner.Height);
+            using (var pen = new Pen(Theme.Border)) e.Graphics.DrawArc(pen, 0, 0, 2 * corner.Width, 2 * corner.Height, 180, 90);
         };
+        topLine = Ui.Add(this, new Control(), SidebarWidth + 7, 0, WindowWidth - SidebarWidth - 7, 1);
+        Ui.Style(topLine, () => topLine.BackColor = Theme.Border);
+        topLine.BringToFront();
         Theme.Changed += Restyle;
         ShowThemeHint();
         ShowUpdate(null);
@@ -235,12 +256,9 @@ class MainWindow : Form
     {
         var mode = Theme.Mode;
         themePicker.Index = Array.IndexOf(Theme.Modes, mode);
-        themeHint.Text = mode == "system"
-            ? "Follows Windows, which uses " + (Theme.SystemLight() ? "light" : "dark") + " mode right now"
-            : "Always " + mode;
         var accent = Theme.AccentMode;
         accentPicker.Index = Array.IndexOf(Theme.Accents, accent);
-        accentHint.Text = accent == "windows" ? "Follows Windows' accent color" : accent == "custom" ? "Your color, in both themes" : "G-Lite's green";
+        accentHint.Text = accent == "custom" ? "In both themes" : "";
     }
 
     // Cancelled, the accent stays as it was.
@@ -270,8 +288,6 @@ class MainWindow : Form
         settingsButton.On = false;
         settingsButton.Invalidate();
         logsPage.Close();
-        logsButton.On = false;
-        logsButton.Invalidate();
         HideUpdatePage();
         foreach (var pair in pages) pair.Value.Visible = pair.Key == key;
         empty.Visible = key == null;
@@ -294,12 +310,11 @@ class MainWindow : Form
         runToggle.Checked = StartupOn();
         checkToggle.Checked = Updater.CheckForUpdates;
         autoToggle.Checked = Updater.Auto;
+        logToggle.Checked = Log.On;
         ShowThemeHint();
         foreach (var page in pages.Values) page.Visible = false;
         empty.Visible = false;
         logsPage.Close();
-        logsButton.On = false;
-        logsButton.Invalidate();
         HideUpdatePage();
         settingsPage.Visible = true;
         foreach (var i in items.Values) { i.On = false; i.Invalidate(); }
@@ -313,13 +328,12 @@ class MainWindow : Form
         foreach (var page in pages.Values) page.Visible = false;
         empty.Visible = false;
         settingsPage.Visible = false;
-        settingsButton.On = false;
-        settingsButton.Invalidate();
         HideUpdatePage();
         foreach (var i in items.Values) { i.On = false; i.Invalidate(); }
         logsPage.Open();
-        logsButton.On = true;
-        logsButton.Invalidate();
+        // Logs opens from Settings, which stays lit.
+        settingsButton.On = true;
+        settingsButton.Invalidate();
     }
 
     void ShowUpdatePage(bool fromSettings)
@@ -330,8 +344,6 @@ class MainWindow : Form
         settingsButton.On = false;
         settingsButton.Invalidate();
         logsPage.Close();
-        logsButton.On = false;
-        logsButton.Invalidate();
         foreach (var i in items.Values) { i.On = false; i.Invalidate(); }
         if (!fromSettings && available != null && ready == null && !updatePage.Busy && updatePage.State != "failed")
             updatePage.Available(available);
@@ -366,7 +378,7 @@ class MainWindow : Form
         Task.Run(() =>
         {
             List<FoundDevice> list;
-            try { list = demo ? DemoDevices() : Devices.Scan(); }
+            try { list = demo ? DemoDevices.Scan() : Devices.Scan(); }
             catch (Exception) { list = new List<FoundDevice>(); }
             BeginInvoke((Action)(() => Apply(list)));
         });
@@ -498,6 +510,7 @@ class MainWindow : Form
             if (page == null)
             {
                 page = MakePage(device, type);
+                Ui.Stretch(page);
                 Place(this, page, SidebarWidth, 0, WindowWidth - SidebarWidth, WindowHeight);
                 Watch(page);
                 page.Visible = false;
@@ -512,6 +525,9 @@ class MainWindow : Form
             {
                 var key = device.Key;
                 item = Place(deviceList.Sheet, new DeviceListItem(), 10, y, SidebarInnerWidth, 46);
+                // As wide as the sidebar is now, and following it.
+                item.Width = deviceList.Sheet.Width - S(20 - EdgeGrab);
+                item.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
                 item.Click += (s, e) => Pick(key);
                 items[key] = item;
             }
@@ -529,9 +545,10 @@ class MainWindow : Form
             y += 50;
         }
         deviceList.Fit(S(Math.Max(0, y - 4)));
-        noneText.Text = "None found";
+        noneText.Text = "No device found";
         noneText.Visible = list.Count == 0;
         corner.BringToFront();
+        topLine.BringToFront();
         sleepers.Enabled = list.Any(device => device.Asleep && !Devices.Shorts.ContainsKey(device.Path ?? ""));
         if (!demo) Listen(list);
         if (!settingsPage.Visible && !logsPage.Visible && !updatePage.Visible) Pick(selected);
@@ -566,128 +583,6 @@ class MainWindow : Form
 
     void WaitAll() { foreach (var page in pages.Values.OfType<IPage>()) page.Queue.Wait(5000); }
 
-    static List<FoundDevice> DemoDevices()
-    {
-        Thread.Sleep(400);
-        return new List<FoundDevice>
-        {
-            new FoundDevice { Key = "demo|keyboard", Name = "G515 LIGHTSPEED TKL", Kind = "keyboard",
-                Link = "LIGHTSPEED", WirelessId = 0x40B4, Battery = 82, Firmware = "MPK 25.02, build 0016",
-                Features = new[] { 0x0001, 0x0003, 0x0005, 0x1004, 0x1B10, 0x4523, 0x4540, 0x8040, 0x8071, 0x8081, 0x8101 } },
-            new FoundDevice { Key = "demo|g915full", Name = "G915 LIGHTSPEED Wireless RGB Mechanical Gaming Keyboard", Kind = "keyboard",
-                Link = "LIGHTSPEED", Index = 2, WirelessId = 0x407C, Battery = 46, BatteryFromVoltage = true, Millivolts = 3780,
-                Firmware = "MPK 12.01, build 0019",
-                Features = new[] { 0x0001, 0x0003, 0x0005, 0x1001, 0x4522, 0x8040, 0x8071, 0x8081, 0x8100 } },
-            new FoundDevice { Key = "demo|g915", Name = "G915 TKL LIGHTSPEED Wireless RGB Mechanical Gaming Keyboard", Kind = "keyboard",
-                Link = "LIGHTSPEED", Index = 1, WirelessId = 0x408E, Battery = 70, BatteryFromVoltage = true, Millivolts = 3923,
-                Firmware = "MPK 14.01, build 0021",
-                Features = new[] { 0x0001, 0x0003, 0x0005, 0x1001, 0x4522, 0x8040, 0x8071, 0x8081, 0x8100 } },
-            new FoundDevice { Key = "demo|g915x", Name = "G915 X LIGHTSPEED", Kind = "keyboard",
-                Link = "LIGHTSPEED", Index = 2, WirelessId = 0x40B5, Battery = 68, Firmware = "MPK 27.00, build 0012",
-                Features = new[] { 0x0001, 0x0003, 0x0005, 0x1004, 0x4540, 0x8040, 0x8071, 0x8081, 0x8101 } },
-            new FoundDevice { Key = "demo|g915xtkl", Name = "G915 X LIGHTSPEED TKL", Kind = "keyboard",
-                Link = "LIGHTSPEED", Index = 3, WirelessId = 0x40B6, Battery = 91, Firmware = "MPK 27.00, build 0012",
-                Features = new[] { 0x0001, 0x0003, 0x0005, 0x1004, 0x4540, 0x8040, 0x8071, 0x8081, 0x8101 } },
-            new FoundDevice { Key = "demo|g815", Name = "G815 RGB MECHANICAL GAMING KEYBOARD", Kind = "keyboard",
-                Link = "USB", Index = 0xFF, Firmware = "U1 31.02, build 0018",
-                Features = new[] { 0x0001, 0x0003, 0x0005, 0x4522, 0x4540, 0x8040, 0x8071, 0x8081, 0x8100 } },
-            new FoundDevice { Key = "demo|g512x", Name = "G512 X 75", Kind = "keyboard",
-                Link = "USB", Index = 0xFF, Firmware = "U1 81.05, build 0020",
-                Features = new[] { 0x0001, 0x0003, 0x0005, 0x1B10, 0x4523, 0x4540, 0x8040, 0x8071, 0x8081, 0x8101 } },
-            new FoundDevice { Key = "demo|prox60", Name = "PRO X 60", Kind = "keyboard",
-                Link = "LIGHTSPEED", Index = 5, WirelessId = 0x40C1, Battery = 77, Firmware = "MPK 21.01, build 0012",
-                Features = new[] { 0x0001, 0x0003, 0x0005, 0x1004, 0x4540, 0x8040, 0x8071, 0x8081, 0x8101 } },
-            new FoundDevice { Key = "demo|g512", Name = "G512 RGB MECHANICAL GAMING KEYBOARD", Kind = "keyboard",
-                Link = "USB", Index = 0xFF, Firmware = "U1 38.03, build 0015",
-                Features = new[] { 0x0001, 0x0003, 0x4522, 0x0005, 0x4540, 0x8060, 0x8080, 0x8070 } },
-            new FoundDevice { Key = "demo|g413", Name = "G413 Silver Mechanical Gaming Keyboard", Kind = "keyboard",
-                Link = "USB", Index = 0xFF, Firmware = "U1 14.00, build 0008",
-                Features = new[] { 0x0001, 0x0003, 0x4522, 0x0005, 0x4540, 0x8060, 0x8070, 0x40A2 } },
-            new FoundDevice { Key = "demo|g213", Name = "Gaming Keyboard G213", Kind = "keyboard",
-                Link = "USB", Index = 0xFF, Firmware = "U1 12.01, build 0007",
-                Features = new[] { 0x0001, 0x0003, 0x4522, 0x0005, 0x4540, 0x8060, 0x8070 } },
-            new FoundDevice { Key = "demo|g513", Name = "G513 Carbon RGB Mechanical Gaming Keyboard", Kind = "keyboard",
-                Link = "USB", Index = 0xFF, Firmware = "U1 38.03, build 0015",
-                Features = new[] { 0x0001, 0x0003, 0x4522, 0x0005, 0x4540, 0x8060, 0x8080, 0x8070 } },
-            // Zone keyboards without a key picture yet.
-            new FoundDevice { Key = "demo|gprokeyboard", Name = "G PRO RGB Mechanical Gaming Keyboard", Kind = "keyboard",
-                Link = "USB", Index = 0xFF, Firmware = "U1 36.02, build 0011",
-                Features = new[] { 0x0001, 0x0003, 0x4522, 0x0005, 0x4540, 0x8060, 0x8080, 0x8070 } },
-            new FoundDevice { Key = "demo|g810", Name = "G810 Orion Spectrum", Kind = "keyboard",
-                Link = "USB", Index = 0xFF, Firmware = "U1 35.04, build 0012",
-                Features = new[] { 0x0001, 0x0003, 0x4522, 0x0005, 0x4540, 0x8060, 0x8080, 0x8070 } },
-            new FoundDevice { Key = "demo|g910", Name = "G910 Orion Spectrum", Kind = "keyboard",
-                Link = "USB", Index = 0xFF, Firmware = "U1 34.01, build 0009",
-                Features = new[] { 0x0001, 0x0003, 0x4522, 0x0005, 0x4540, 0x8060, 0x8080, 0x8070 } },
-            new FoundDevice { Key = "demo|g410", Name = "G410 Atlas Spectrum", Kind = "keyboard",
-                Link = "USB", Index = 0xFF, Firmware = "U1 33.00, build 0008",
-                Features = new[] { 0x0001, 0x0003, 0x4522, 0x0005, 0x4540, 0x8060, 0x8080, 0x8070 } },
-            new FoundDevice { Key = "demo|g510", Name = "G510s Gaming Keyboard", Kind = "keyboard",
-                Link = "USB", Index = 0xFF, PlainHid = true, HasVendorCollection = true, Path = @"\\?\hid#vid_046d&pid_c22d&mi_01&col02" },
-            new FoundDevice { Key = "demo|mouse", Name = "G Pro Wireless Gaming Mouse", Kind = "mouse",
-                Link = "LIGHTSPEED", Index = 1, WirelessId = 0x4079, Battery = 54, BatteryFromVoltage = true, Millivolts = 3824,
-                Firmware = "MPM 15.02, build 0017",
-                Features = new[] { 0x0001, 0x0003, 0x0005, 0x1001, 0x2201, 0x8060, 0x8070, 0x8100 } },
-            new FoundDevice { Key = "demo|superlight", Name = "PRO X Wireless", Kind = "mouse",
-                Link = "LIGHTSPEED", Index = 7, WirelessId = 0x4093, Battery = 71, Firmware = "MPM 25.01, build 0018",
-                Features = new[] { 0x0001, 0x0003, 0x0005, 0x1004, 0x2201, 0x8060, 0x8070, 0x8100 } },
-            new FoundDevice { Key = "demo|g502xplus", Name = "G502 X PLUS", Kind = "mouse",
-                Link = "LIGHTSPEED", Index = 3, WirelessId = 0x4099, Battery = 82, Firmware = "MPM 30.00, build 0014",
-                Features = new[] { 0x0001, 0x0003, 0x0005, 0x1004, 0x2121, 0x2201, 0x8060, 0x8071, 0x8081, 0x8100 } },
-            new FoundDevice { Key = "demo|superlight2", Name = "PRO X SUPERLIGHT 2", Kind = "mouse",
-                Link = "LIGHTSPEED", Index = 4, WirelessId = 0x40A9, Battery = 63, Firmware = "MPM 31.01, build 0018",
-                Features = new[] { 0x0001, 0x0003, 0x0005, 0x1004, 0x2202, 0x8061, 0x8100 } },
-            new FoundDevice { Key = "demo|dex", Name = "PRO X 2 DEX", Kind = "mouse",
-                Link = "LIGHTSPEED", Index = 6, WirelessId = 0x40B8, Battery = 88, Firmware = "MPM 33.00, build 0010",
-                Features = new[] { 0x0001, 0x0003, 0x0005, 0x1004, 0x2202, 0x8061, 0x8100 } },
-            new FoundDevice { Key = "demo|g600", Name = "G600 Gaming Mouse", Kind = "mouse", Models = "USB C24A",
-                Link = "USB", Index = 0xFF, PlainHid = true, HasVendorCollection = true, Path = @"\\?\hid#vid_046d&pid_c24a&mi_01&col03" },
-            new FoundDevice { Key = "demo|g300", Name = "G300 Gaming Mouse", Kind = "mouse", Models = "USB C246",
-                Link = "USB", Index = 0xFF, PlainHid = true, HasVendorCollection = true, Path = @"\\?\hid#vid_046d&pid_c246&mi_01&col03" },
-            new FoundDevice { Key = "demo|g9x", Name = "G9x Laser Mouse", Kind = "mouse",
-                Link = "USB", Index = 0, Hidpp10 = true, Path = @"\\?\hid#vid_046d&pid_c066&mi_01&col04", Firmware = "58.02, build 0018" },
-            new FoundDevice { Key = "demo|g560", Name = "G560 Gaming Speaker", Kind = "device",
-                Link = "USB", Index = 0xFF, Firmware = "U1 22.03, build 0023",
-                Features = new[] { 0x0001, 0x0003, 0x0005, 0x8070, 0x8010, 0x8310, 0x8320, 0x8040, 0x8305 } },
-            new FoundDevice { Key = "demo|litra", Name = "Litra Beam LX", Kind = "light",
-                Link = "USB", Index = 0xFF, Firmware = "U1 03.02, build 0011",
-                Features = new[] { 0x0001, 0x0003, 0x0005, 0x1990, 0x8040, 0x8071, 0x8081 } },
-            new FoundDevice { Key = "demo|mxmaster", Name = "MX Master 3S", Kind = "mouse",
-                Link = "Bolt", Index = 2, WirelessId = 0xB034, Battery = 70, Firmware = "RBM 21.00, build 0013",
-                Features = new[] { 0x0001, 0x0003, 0x0005, 0x1004, 0x1814, 0x1815, 0x2110, 0x2121, 0x2150, 0x2201 } },
-            new FoundDevice { Key = "demo|mxkeys", Name = "MX Keys S", Kind = "keyboard",
-                Link = "Bolt", Index = 3, WirelessId = 0xB378, Battery = 55, Firmware = "RBK 74.00, build 0024",
-                Features = new[] { 0x0001, 0x0003, 0x0005, 0x1004, 0x1814, 0x1815, 0x1982, 0x40A3, 0x4521, 0x4540 } },
-            new FoundDevice { Key = "demo|mxmini", Name = "MX Mechanical Mini", Kind = "keyboard",
-                Link = "Bluetooth", Index = 0xFF, Battery = 50, Firmware = "RBK 72.03, build 0014",
-                Features = new[] { 0x0001, 0x0003, 0x0005, 0x1004, 0x1814, 0x1815, 0x1982, 0x40A3, 0x4521, 0x4540 } },
-            new FoundDevice { Key = "demo|keypad", Name = "MX Creative Keypad", Kind = "device",
-                Link = "USB", Index = 0xFF, Firmware = "U1 66.00, build 0017",
-                Features = new[] { 0x0001, 0x0003, 0x0005, 0x1B04, 0x8040 } },
-            new FoundDevice { Key = "demo|g305", Name = "G305 Lightspeed Wireless Gaming Mouse", Kind = "mouse",
-                Link = "LIGHTSPEED", Index = 6, WirelessId = 0x4074, Battery = 90, Firmware = "RQM 68.02, build 0021",
-                Features = new[] { 0x0001, 0x0003, 0x0005, 0x1000, 0x1D4B, 0x2201, 0x8060, 0x8070, 0x8100 } },
-            new FoundDevice { Key = "demo|g502", Name = "G502 LIGHTSPEED Wireless Gaming Mouse", Kind = "mouse",
-                Link = "LIGHTSPEED", Index = 3, WirelessId = 0x407F, Battery = 88, BatteryFromVoltage = true, Millivolts = 4020,
-                Firmware = "MPM 16.01, build 0020",
-                Features = new[] { 0x0001, 0x0003, 0x0005, 0x1001, 0x2201, 0x8060, 0x8070, 0x8100 } },
-            new FoundDevice { Key = "demo|g9", Name = "G9 Laser Mouse", Kind = "mouse",
-                Link = "USB", Index = 0, Hidpp10 = true, Path = @"\\?\hid#vid_046d&pid_c048&mi_01&col04", Firmware = "31.01, build 0012" },
-            new FoundDevice { Key = "demo|g700s", Name = "G700s Gaming Mouse", Kind = "mouse",
-                Link = "Wireless", Index = 1, WirelessId = 0x102A, Hidpp10 = true, Path = @"\\?\hid#vid_046d&pid_c531&mi_01&col02",
-                Models = "Wireless 102A", Firmware = "79.02, build 0016" },
-            new FoundDevice { Key = "demo|g500s", Name = "G500s Laser Gaming Mouse", Kind = "mouse",
-                Link = "USB", Index = 0, Hidpp10 = true, Path = @"\\?\hid#vid_046d&pid_c24e&mi_01&col04", Firmware = "86.01, build 0003" },
-            new FoundDevice { Key = "demo|g502hero", Name = "G502 HERO Gaming Mouse", Kind = "mouse",
-                Link = "USB", Index = 0xFF, Models = "USB C08B", Firmware = "U1 69.00, build 0009",
-                Features = new[] { 0x0001, 0x0003, 0x0005, 0x2201, 0x8060, 0x8070, 0x8100 } },
-            new FoundDevice { Key = "demo|headset", Name = "PRO X Wireless Gaming Headset", Kind = "headset",
-                Link = "LIGHTSPEED", Index = 0xFF, Battery = 71, BatteryFromVoltage = true, Millivolts = 3926,
-                Firmware = "U1 12.01, build 0203",
-                Features = new[] { 0x0001, 0x0003, 0x0005, 0x8310, 0x8300, 0x1F20 } },
-        };
-    }
-
     int S(float value) { return (int)Math.Round(value * scale); }
 
     bool Rescale(float newScale)
@@ -696,11 +591,18 @@ class MainWindow : Form
         float ratio = newScale / scale;
         var client = ClientSize;
         SuspendLayout();
-        Scale(new SizeF(ratio, ratio));
+        // The form grows first while Scale runs: sized then, the sidebar moved its bottom-anchored buttons down by the growth before
+        // they were scaled too, out of the window at 150%.
+        rescaling = Ui.Rescaling = true;
+        try { Scale(new SizeF(ratio, ratio)); }
+        finally { rescaling = Ui.Rescaling = false; }
         scale = newScale;
         Ui.DpiScale = newScale;
         Ui.Refont();
         ResumeLayout();
+        if (built && WindowState != FormWindowState.Minimized) FitWindow();
+        // Each page lays out once, now that it's at the new scale (DevicePage.OnLayout waits while Ui.Rescaling).
+        foreach (var page in pages.Values.Concat(new Control[] { empty, settingsPage, logsPage, updatePage })) page.PerformLayout();
         // WinForms sizes the frame at the system's DPI, so the client size is set from the frame the window has.
         if (WindowState == FormWindowState.Normal)
             Size += new Size((int)Math.Round(client.Width * ratio) - ClientSize.Width,
@@ -721,22 +623,79 @@ class MainWindow : Form
         if (bigPixels != bigSize) { bigSize = bigPixels; Icon = Logo.MakeIcon(bigPixels); }
     }
 
-    // A page keeps its width, centred right of the sidebar, and takes the window's height.
-    Rectangle PageBounds
+    // The sidebar's right edge drags its width, from its own width at the start (where it always starts) to 400; a wider one widens
+    // the window, so the page keeps the width it was built at.
+    void SidebarDrag()
     {
-        get
+        int pressedAt = -1, widthThen = 0;
+        Func<int, bool> onEdge = x => x >= side.Width - S(EdgeGrab);
+        side.MouseDown += (s, e) =>
         {
-            int width = S(WindowWidth - SidebarWidth);
-            return new Rectangle(side.Width + (ClientSize.Width - side.Width - width) / 2, 0, width, ClientSize.Height);
-        }
+            if (e.Button != MouseButtons.Left || !onEdge(e.X)) return;
+            pressedAt = e.X;
+            widthThen = side.Width;
+            side.Capture = true;
+        };
+        side.MouseMove += (s, e) =>
+        {
+            if (pressedAt >= 0) SetSidebar(widthThen + e.X - pressedAt);
+            else side.Cursor = onEdge(e.X) ? Cursors.SizeWE : Cursors.Default;
+        };
+        side.MouseUp += (s, e) => { pressedAt = -1; side.Capture = false; };
+        // Lost to another window (Alt+Tab, a menu) mid-drag: the drag ends.
+        side.MouseCaptureChanged += (s, e) => { if (!side.Capture) pressedAt = -1; };
+        side.MouseLeave += (s, e) => { if (pressedAt < 0) side.Cursor = Cursors.Default; };
     }
+
+    void SetSidebar(int width)
+    {
+        int pageWidth = S(WindowWidth - SidebarWidth);
+        int widest = WindowState == FormWindowState.Normal ? S(400) : Math.Min(S(400), ClientSize.Width - pageWidth);
+        width = Math.Max(S(SidebarWidth), Math.Min(widest, width));
+        // The window widens only as far as the screen lets it: moved left first, then the sidebar stops.
+        var area = Screen.FromControl(this).WorkingArea;
+        int growth = width + pageWidth - ClientSize.Width, room = area.Width - Width;
+        if (WindowState == FormWindowState.Normal && growth > room) { width -= growth - room; growth = room; }
+        width = Math.Max(S(SidebarWidth), width);
+        if (width == side.Width) return;
+        WindowHelpers.Relayout(this, () =>
+        {
+            side.Width = width;
+            PlaceTop();
+            if (growth > 0 && WindowState == FormWindowState.Normal)
+            {
+                if (Right + growth > area.Right) Left = Math.Max(area.Left, area.Right - Width - growth);
+                ClientSize = new Size(width + pageWidth, ClientSize.Height);
+            }
+            foreach (var page in pages.Values.Concat(new Control[] { empty, settingsPage, logsPage, updatePage }))
+                if (page.Visible) page.Bounds = PageBounds;
+        });
+    }
+
+    // The corner and the top line follow the sidebar's width and the window's.
+    void PlaceTop()
+    {
+        corner.Location = new Point(side.Width - 1, 0);
+        // 1 pixel, not scaled with the window (2 at 150%).
+        topLine.Bounds = new Rectangle(corner.Right, 0, Math.Max(0, ClientSize.Width - corner.Right), 1);
+    }
+
+    // A page takes the window right of the sidebar; its controls follow its width (Ui.Stretch).
+    Rectangle PageBounds { get { return new Rectangle(side.Width, 0, ClientSize.Width - side.Width, ClientSize.Height); } }
 
     protected override void OnResize(EventArgs e)
     {
         base.OnResize(e);
-        if (!built || WindowState == FormWindowState.Minimized) return;
+        if (!built || rescaling || WindowState == FormWindowState.Minimized) return;
         shownState = WindowState;
+        FitWindow();
+    }
+
+    // The sidebar, the top line and the shown page to the window's size.
+    void FitWindow()
+    {
         side.Height = ClientSize.Height;
+        PlaceTop();
         FitList();
         foreach (var page in pages.Values.Concat(new Control[] { empty, settingsPage, logsPage, updatePage }))
             if (page.Visible) page.Bounds = PageBounds;
@@ -769,7 +728,7 @@ class MainWindow : Form
             // to measure the frame from, so Windows' own limit stays.
             if (ClientSize.Width > 0)
             {
-                Marshal.WriteInt32(message.LParam, 24, S(WindowWidth) + Width - ClientSize.Width);
+                Marshal.WriteInt32(message.LParam, 24, side.Width + S(WindowWidth - SidebarWidth) + Width - ClientSize.Width);
                 Marshal.WriteInt32(message.LParam, 28, S(WindowHeight) + Height - ClientSize.Height);
             }
             return;
@@ -893,8 +852,10 @@ class MainWindow : Form
 
     void FitList()
     {
-        int bottom = labelShown ? navTop - 40 - 24 : rowShown ? navTop - 40 - 8 : navTop - 8;
+        // The list ends above the line over the buttons at the bottom.
+        int bottom = (labelShown ? navTop - 40 - 20 : rowShown ? navTop - 40 : navTop) - ButtonsGap - 4;
         deviceList.Height = side.Height - S(WindowHeight - bottom + ListTop);
+        side.Invalidate();
     }
 
     void Ready(string version)
@@ -1042,6 +1003,15 @@ class MainWindow : Form
         Settings.Set("tray-tip-shown", "1");
     }
 
+    // The screen shown is left first and every device's queue finished, so what it hands back on leaving (a mouse's light control,
+    // a keyboard's lighting) reaches the device: the tray's Quit didn't wait.
+    public void Quit()
+    {
+        HidePanel();
+        WaitAll();
+        Application.Exit();
+    }
+
     public void HidePanel()
     {
         Hide();
@@ -1057,8 +1027,14 @@ class MainWindow : Form
         if (args.Length >= 3 && args[0] == "--services") { Environment.ExitCode = LogitechSoftware.RunElevated(args); return; }
         WindowHelpers.EnableDpiAwareness();
         bool fresh, demo = args.Contains("--demo");
+        DemoDevices.Few = args.Contains("--few");
         // The demo's devices are made up: this PC's Logi Options+ didn't divert their keys.
-        if (demo) OtherDevicePage.OptionsPlusStopped = () => false;
+        if (demo)
+        {
+            OtherDevicePage.OptionsPlusStopped = () => false;
+            LogitechSoftware.Running = () => new List<LogitechSoftware>();
+            LogitechSoftware.StopHosts = software => null;
+        }
         using (var mutex = new Mutex(true, demo ? "GLiteDemo" : "GLite", out fresh))
         {
             if (!fresh && args.Contains("--restart"))
@@ -1120,7 +1096,7 @@ class MainWindow : Form
                 if (panel.Listed.Count > 0) menu.Items.Add(new ToolStripSeparator());
                 menu.Items.Add("Scan for devices", null, (s, e) => panel.Rescan());
                 menu.Items.Add("Settings", null, (s, e) => panel.OpenSettings());
-                menu.Items.Add("Quit G-Lite", null, (s, e) => { tray.Visible = false; Application.Exit(); });
+                menu.Items.Add("Quit G-Lite", null, (s, e) => { tray.Visible = false; panel.Quit(); });
                 float scale = WindowHelpers.At(Cursor.Position);
                 menu.Padding = new Padding((int)(4 * scale), (int)(6 * scale), (int)(4 * scale), (int)(6 * scale));
                 menu.Items.Insert(0, new ToolStripLabel { AutoSize = false, Height = (int)(5 * scale), Enabled = false });

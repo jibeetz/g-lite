@@ -1,15 +1,24 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Drawing;
 using System.Windows.Forms;
 
-// The layout Settings and the device screens share: titled boxes, one below the other, of rows Ui.RowHeight high, each a title and
-// a hint at the left and its control at the right. Built in design units (100%), like the rest of a page.
+// The layout Settings and the device screens share: titled sections one below the other, rows Ui.RowHeight high on the page (each
+// section's box is plain), each a title with an optional hint under it at the left, centred in the row, and its control at the
+// right edge. Built in design units (100%), like the rest of a page.
 static class Rows
 {
-    public const int Width = 616, Inset = 14, TitleGap = 22, SectionGap = 20;
+    public const int Width = 616, Inset = 0, TitleGap = 22, SectionGap = 28, TitleTop = 13;
 
-    // A titled box below the one before; top moves past it.
+    // A section heading's text: capitals spaced by hair spaces (a label has no letter spacing). Its label is read out as written
+    // (AccessibleName) and drawn small and dim (8.25 pt semibold, Theme.Dim).
+    public static string Heading(string title)
+    {
+        return string.Join(" ", title.ToUpperInvariant().Select(character => character.ToString()));
+    }
+
+    // A titled section below the one before; top moves past it.
     public static T Section<T>(Control parent, string title, ref int top, T box, int height) where T : Control
     {
         Label heading;
@@ -18,25 +27,51 @@ static class Rows
 
     public static T Section<T>(Control parent, string title, ref int top, T box, int height, out Label heading) where T : Control
     {
-        heading = Ui.Text(parent, title, 20, top, () => Theme.Dim, 9f, Ui.Semibold);
+        heading = Ui.Text(parent, Heading(title), 20, top, () => Theme.Dim, 8.25f, Ui.Semibold);
+        heading.AccessibleName = title;
         Ui.Add(parent, box, 20, top + TitleGap, Width, height);
+        var rounded = box as RoundedBox;
+        if (rounded != null) rounded.Plain = true;
         top += TitleGap + height + SectionGap;
         return box;
     }
 
-    // The title and hint of the row at y, with a rule above it unless it's the box's first.
+    // The title and hint of the row at y. No line between rows: their height and the section's heading are enough.
     public static RowText Row(Control box, int y, string title, string hint)
     {
-        if (y > 0) Rule(box, y);
-        return new RowText(Ui.Text(box, title, Inset, y + 12, () => Theme.Text, 9.75f, Ui.Semibold),
-            Ui.Text(box, hint, Inset, y + 33, () => Theme.Dim, 9f));
+        return Title(box, y, title, hint);
     }
 
-    public static Control Rule(Control box, int y)
+    // A row's title, and its hint under it in a smaller dim font, both drawn by one label (RowTitle) as tall as the row, so the title
+    // is centred alone and the two together. The hint is a label that's never shown: it holds the text and colour that pages set.
+    public static RowText Title(Control box, int y, string title, string hint)
     {
-        var line = Ui.Add(box, new Control(), Inset, y, Width - 2 * Inset, 1);
-        Ui.Style(line, () => line.BackColor = Theme.Border);
-        return line;
+        var hintLabel = new Label { Text = hint, UseMnemonic = false };
+        Ui.Style(hintLabel, () => hintLabel.ForeColor = Theme.Dim);
+        Ui.Font(hintLabel, 8.25f, Ui.Regular);
+        var titleLabel = new RowTitle(hintLabel) { Text = title, BackColor = Color.Transparent, UseMnemonic = false };
+        Ui.Style(titleLabel, () => titleLabel.ForeColor = Theme.Text);
+        Ui.Font(titleLabel, 9.75f, Ui.Regular);
+        Ui.Add(box, titleLabel, Inset, y, Width - Inset - ControlWidth - 12, Ui.RowHeight);
+        EventHandler fit = (s, e) => FitTitle(box, titleLabel);
+        // Once the controls have moved: the Layout event comes before the anchors, and the title was fitted to where they were.
+        var rounded = box as RoundedBox;
+        if (rounded != null) rounded.LaidOut += () => FitTitle(box, titleLabel);
+        else box.Layout += (s, e) => FitTitle(box, titleLabel);
+        box.VisibleChanged += fit;
+        return new RowText(titleLabel, hintLabel);
+    }
+
+    // The title reaches the row's control. Visible reads false while the page is hidden, so a hidden box waits until it shows. A
+    // hidden control, like a row's that RowLayout hid where it was built, doesn't count.
+    static void FitTitle(Control box, Label title)
+    {
+        if (!box.Visible) return;
+        int right = box.ClientSize.Width;
+        foreach (Control control in box.Controls)
+            if (control != title && control.Visible && control.Left > title.Left && control.Top < title.Bottom && control.Bottom > title.Top)
+                right = Math.Min(right, control.Left - (int)Math.Round(12 * Ui.DpiScale));
+        title.Width = Math.Max(0, right - title.Left);
     }
 
     // A control at the right of the row at y, centred in its height.
@@ -90,7 +125,7 @@ static class Rows
     // A slider with its value at its left, as "100%".
     public static Slider Slider(Control box, int y, string name, out Label value)
     {
-        value = Ui.Text(box, "", Width - Inset - ControlWidth - 8 - ValueWidth, y + 23, () => Theme.Dim, 9f);
+        value = Ui.Text(box, "", Width - Inset - ControlWidth - 8 - ValueWidth, y + TitleTop + 1, () => Theme.Dim, 9f);
         value.AutoSize = false;
         value.Size = new System.Drawing.Size(ValueWidth, 18);
         value.TextAlign = System.Drawing.ContentAlignment.TopRight;
@@ -111,8 +146,6 @@ class RowLayout
     readonly Control sheet;
     readonly List<SectionSlot> sections = new List<SectionSlot>();
     readonly Dictionary<Control, int> builtTop = new Dictionary<Control, int>();
-    // A row's rule is hidden while it's its box's first shown row.
-    readonly HashSet<Control> rules = new HashSet<Control>();
     bool collected;
 
     public RowLayout(Control sheet) { this.sheet = sheet; }
@@ -156,10 +189,9 @@ class RowLayout
             {
                 if (row.Shown != row.Placed)
                 {
-                    foreach (var control in row.Controls.Where(control => !rules.Contains(control))) control.Visible = row.Shown;
+                    foreach (var control in row.Controls) control.Visible = row.Shown;
                     row.Placed = row.Shown;
                 }
-                foreach (var control in row.Controls.Where(control => rules.Contains(control))) control.Visible = row.Shown && y > 0;
                 if (!row.Shown) continue;
                 foreach (var control in row.Controls) control.Top = scaled(y + builtTop[control] - row.Top);
                 y += row.Height;
@@ -182,8 +214,47 @@ class RowLayout
                 if (row == null) continue;
                 row.Controls.Add(control);
                 builtTop[control] = control.Top;
-                if (control.Top == row.Top && control.Height <= 1) rules.Add(control);
             }
+    }
+}
+
+// A row's title with its hint under it (Hint.Text, empty for none), the two centred in the row and each ending with an ellipsis
+// at the label's width; a tooltip gives both when one is cut. Screen readers read the hint as the description.
+class RowTitle : Label
+{
+    static readonly ToolTip tip = new ToolTip();
+    public readonly Label Hint;
+    // The tooltip set last: null for none.
+    string tipText;
+
+    public RowTitle(Label hint)
+    {
+        Hint = hint;
+        hint.TextChanged += (s, e) => { AccessibleDescription = hint.Text; Invalidate(); };
+        hint.ForeColorChanged += (s, e) => Invalidate();
+        AccessibleDescription = hint.Text;
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        int titleHeight = Font.Height, hintHeight = Hint.Text.Length > 0 ? Hint.Font.Height : 0;
+        int top = (Height - titleHeight - hintHeight) / 2;
+        var flags = TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis;
+        Ui.Draw(e.Graphics, Text, Font, new RectangleF(0, top, Width, titleHeight), ForeColor, flags);
+        if (hintHeight > 0) Ui.Draw(e.Graphics, Hint.Text, Hint.Font, new RectangleF(0, top + titleHeight, Width, hintHeight), Hint.ForeColor, flags);
+        // Measured as drawn: without padding, and & as itself.
+        var measure = TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
+        bool cut = TextRenderer.MeasureText(Text, Font, Size.Empty, measure).Width > Width
+            || (hintHeight > 0 && TextRenderer.MeasureText(Hint.Text, Hint.Font, Size.Empty, measure).Width > Width);
+        string text = cut ? Text + (hintHeight > 0 ? "\n" + Hint.Text : "") : null;
+        if (text != tipText) { tipText = text; tip.SetToolTip(this, text); }
+    }
+
+    // The hint has no parent to dispose it, and Ui's style and font lists keep it until it is.
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) { tip.SetToolTip(this, null); Hint.Dispose(); }
+        base.Dispose(disposing);
     }
 }
 
@@ -193,7 +264,7 @@ class RowText
 
     public RowText(Label title, Label hint) { Title = title; Hint = hint; }
 
-    // A row whose setting doesn't apply now is greyed, both lines.
+    // A row whose setting doesn't apply now is greyed, its title and hint.
     public void Enable(bool on)
     {
         Title.ForeColor = on ? Theme.Text : Ui.Off;

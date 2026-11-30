@@ -7,11 +7,15 @@ import AppKit
 // drawn as G-Lite's logo. dex: the PRO X 2 DEX, right-handed, from its photo: narrower at the front than at the rear, a slight waist on
 // the left below the side buttons. g502: the G502 family's, traced from a schematic of the G502 LIGHTSPEED: the buttons as blades
 // either side of a strip with the wheel, the mode button and G9, G7 and G8 on the left, the thumb rest bulging at the left rear, the
-// palm with the logo and the DPI lights, both lit in the mouse's colour. Other mice get a plain rounded shape.
+// palm with the logo and the DPI lights, both lit in the mouse's colour. g305: the G305 and G304's (app/MouseShapes.cs, G305Shape), traced
+// from its top view: straight front edges to sharp corners, sides splaying out with an inner line each, an egg-shaped palm, the strip
+// with the wheel, the DPI button and the LED under it, the mouse's one light; side buttons along the left edge, two rings and the logo
+// unlit. g203: the G203 and G102 on the G305's outline (G203Shape), the logo and the strip along the rear edge lit, no rings. Other mice
+// get a plain rounded shape.
 final class MousePicture: NSView {
     private static let textGap: CGFloat = 70, textWidth: CGFloat = 220
     private static let border = NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(rgb: 0x4A4A4A) : NSColor(rgb: 0xA8A8A8) }
-    var pro = false, dex = false, g502 = false
+    var pro = false, dex = false, g502 = false, g305 = false, g203 = false
     private var light: MouseLight?
     private var dpi = 0
     private var stage = "", rate = ""
@@ -57,6 +61,10 @@ final class MousePicture: NSView {
         case 0x01: return scale(color, brightness)
         case 0x0A: return scale(color, brightness * (0.5 - 0.5 * cos(2 * Double.pi * seconds / period)))
         case 0x03: return scale(KeyPicture.hsv(seconds / period, 1, 1), brightness)
+        // One colour stands for them all: the first LED's.
+        case MouseProtocol.eachLed:
+            let first = light.leds?.first ?? light.color
+            return scale((Double(first >> 16 & 0xFF) / 255, Double(first >> 8 & 0xFF) / 255, Double(first & 0xFF) / 255), brightness)
         default: return (0, 0, 0)
         }
     }
@@ -71,6 +79,7 @@ final class MousePicture: NSView {
     // The outline in its box: the G502's, the DEX's, the PRO family's (a little wider at the rear), or a plain rounded one.
     private func body(_ box: CGRect) -> NSBezierPath {
         if g502 { return MousePicture.g502Body(box) }
+        if g305 || g203 { return MousePicture.g305Body(box) }
         if !pro { return NSBezierPath(roundedRect: box, xRadius: box.width / 2, yRadius: box.width / 2) }
         if dex { return MousePicture.dexBody(box) }
         let at = MousePicture.point(box)
@@ -102,6 +111,102 @@ final class MousePicture: NSView {
         lines(path, [at(0.1, 0.45), at(0.084, 0.382), at(0.115, 0.328), at(0.098, 0.28), at(0.21, 0.095)])
         path.close()
         return path
+    }
+
+    // Symmetric, clockwise from the front's middle, the strip within it.
+    private static func g305Body(_ box: CGRect) -> NSBezierPath {
+        let at = point(box)
+        let path = NSBezierPath()
+        path.move(to: at(0.5, 0.004))
+        path.curve(to: at(0.575, 0.012), controlPoint1: at(0.535, 0.005), controlPoint2: at(0.56, 0.008))
+        path.curve(to: at(0.895, 0.083), controlPoint1: at(0.7, 0.028), controlPoint2: at(0.83, 0.058))
+        path.curve(to: at(0.912, 0.105), controlPoint1: at(0.905, 0.088), controlPoint2: at(0.91, 0.095))
+        path.line(to: at(0.998, 0.48))
+        path.curve(to: at(0.5, 1), controlPoint1: at(1.01, 0.82), controlPoint2: at(0.78, 1))
+        path.curve(to: at(0.002, 0.48), controlPoint1: at(0.22, 1), controlPoint2: at(-0.01, 0.82))
+        path.line(to: at(0.088, 0.105))
+        path.curve(to: at(0.105, 0.083), controlPoint1: at(0.09, 0.095), controlPoint2: at(0.095, 0.088))
+        path.curve(to: at(0.43, 0.012), controlPoint1: at(0.17, 0.058), controlPoint2: at(0.3, 0.028))
+        path.curve(to: at(0.5, 0.004), controlPoint1: at(0.445, 0.008), controlPoint2: at(0.47, 0.005))
+        path.close()
+        return path
+    }
+
+    // The outline's leftmost x at a height, from its flattened points.
+    private static func leftEdge(_ path: NSBezierPath, _ y: CGFloat) -> CGFloat {
+        let flat = path.flattened
+        var points: [CGPoint] = []
+        var element = [CGPoint](repeating: .zero, count: 3)
+        for index in 0..<flat.elementCount where flat.element(at: index, associatedPoints: &element) != .closePath { points.append(element[0]) }
+        var left = CGFloat.greatestFiniteMagnitude
+        for i in points.indices {
+            let from = points[i], to = points[(i + 1) % points.count]
+            if (y < from.y && y < to.y) || (y > from.y && y > to.y) { continue }
+            let x = abs(to.y - from.y) < 0.001 ? min(from.x, to.x) : from.x + (to.x - from.x) * (y - from.y) / (to.y - from.y)
+            left = min(left, x)
+        }
+        return left
+    }
+
+    private func drawG305(_ box: CGRect) {
+        let at = MousePicture.point(box)
+        let path = body(box)
+        // The side buttons along the left edge, half out of it, each end shortened by the round cap so the gap between them shows.
+        for button: (CGFloat, CGFloat) in [(0.338, 0.475), (0.496, 0.64)] {
+            let top = box.minY + box.height * button.0 + 3.5, bottom = box.minY + box.height * button.1 - 3.5
+            let edge = NSBezierPath()
+            for step in 0...8 {
+                let y = top + (bottom - top) * CGFloat(step) / 8, point = CGPoint(x: MousePicture.leftEdge(path, y) - 1.5, y: y)
+                if step == 0 { edge.move(to: point) } else { edge.line(to: point) }
+            }
+            edge.lineCapStyle = .round
+            edge.lineJoinStyle = .round
+            for (color, width) in [(MousePicture.border, CGFloat(7)), (KeyPicture.keyOff, CGFloat(5))] {
+                color.setStroke()
+                edge.lineWidth = width
+                edge.stroke()
+            }
+        }
+        KeyPicture.keyOff.setFill()
+        path.fill()
+        NSGraphicsContext.saveGraphicsState()
+        path.addClip()
+        KeyPicture.background.setStroke()
+        // The buttons' rear edges, from the sides up to the strip, and the second line inside each side, which ends at them.
+        MousePicture.line(at(0, 0.482), at(0.43, 0.403))
+        MousePicture.line(at(0.575, 0.403), at(1, 0.482))
+        MousePicture.line(at(0.126, 0.1), at(0.06, 0.471))
+        MousePicture.line(at(0.874, 0.1), at(0.94, 0.471))
+        // The strip from the front to below the LED, within the outline.
+        let strip = CGRect(origin: at(0.43, -0.05), size: CGSize(width: box.width * 0.145, height: box.height * 0.532))
+        MousePicture.fill(strip, strip.width * 0.45, KeyPicture.background)
+        NSGraphicsContext.restoreGraphicsState()
+        MousePicture.border.setStroke()
+        path.lineWidth = 1
+        path.stroke()
+        // The wheel, ridged, and the DPI button.
+        let wheel = CGRect(origin: at(0.447, 0.122), size: CGSize(width: box.width * 0.113, height: box.height * 0.187))
+        MousePicture.fill(wheel, box.width * 0.03, MousePicture.border)
+        KeyPicture.background.setStroke()
+        for ridge in 1..<8 {
+            let y = wheel.minY + wheel.height * CGFloat(ridge) / 8
+            MousePicture.line(CGPoint(x: wheel.minX + 1, y: y), CGPoint(x: wheel.maxX - 1, y: y), 1)
+        }
+        MousePicture.fill(CGRect(origin: at(0.455, 0.338), size: CGSize(width: box.width * 0.092, height: box.height * 0.072)), box.width * 0.04,
+                          KeyPicture.keyOff, MousePicture.border)
+        // Two small rings behind the strip, then the logo, not lit (the G203's is its light).
+        if g305 {
+            MousePicture.border.setStroke()
+            for down: CGFloat in [0.532, 0.561] {
+                let ring = NSBezierPath(ovalIn: CGRect(x: at(0.503, down).x - 2, y: at(0.503, down).y - 2, width: 4, height: 4))
+                ring.lineWidth = 1
+                ring.stroke()
+            }
+            let logo = box.width * 0.105, palm = at(0.503, 0.791)
+            if let context = NSGraphicsContext.current?.cgContext {
+                Logo.paint(context, CGRect(x: palm.x - logo, y: palm.y - logo, width: 2 * logo, height: 2 * logo), MousePicture.border, KeyPicture.keyOff)
+            }
+        }
     }
 
     private static func dexBody(_ box: CGRect) -> NSBezierPath {
@@ -260,15 +365,18 @@ final class MousePicture: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         // The mouse and its text centred together, the text counted at a fixed width so the picture doesn't move as the DPI does.
-        let height = bounds.height - 16, width = height * (g502 ? 0.57 : dex ? 0.54 : pro ? 0.5 : 0.6), y: CGFloat = 8
+        let height = bounds.height - 16, width = height * (g502 ? 0.57 : g305 || g203 || dex ? 0.54 : pro ? 0.5 : 0.6), y: CGFloat = 8
         let x = max(8, (bounds.width - width - MousePicture.textGap - MousePicture.textWidth) / 2)
         let box = CGRect(x: x, y: y, width: width, height: height)
-        if g502 { drawG502(box) } else { drawBody(box) }
+        if g502 { drawG502(box) } else if g305 || g203 { drawG305(box) } else { drawBody(box) }
 
         let rgb = glow(Date().timeIntervalSince(clock)), top = max(rgb.0, rgb.1, rgb.2)
-        let radius = width * (g502 ? 0.09 : dex ? 0.1 : pro ? 0.12 : 0.17)
-        let center = CGPoint(x: x + width * (g502 ? 0.4 : 0.5), y: y + height * (g502 ? 0.686 : dex ? 0.74 : pro ? 0.75 : 0.68))
-        var fill: NSColor = pro || g502 ? MousePicture.border : KeyPicture.background
+        let radius = width * (g502 ? 0.09 : g305 ? 0.025 : g203 ? 0.105 : dex ? 0.1 : pro ? 0.12 : 0.17)
+        let center = CGPoint(x: x + width * (g502 ? 0.4 : g305 || g203 ? 0.503 : 0.5),
+                             y: y + height * (g502 ? 0.686 : g305 ? 0.436 : g203 ? 0.791 : dex ? 0.74 : pro ? 0.75 : 0.68))
+        // The G305's LED is small: its glow reaches further for its size.
+        let reach = radius * (g305 ? 5 : 2.4)
+        var fill: NSColor = pro || g502 || g305 || g203 ? MousePicture.border : KeyPicture.background
         if top > 0 {
             let full = NSColor(srgbRed: CGFloat(rgb.0 / top), green: CGFloat(rgb.1 / top), blue: CGFloat(rgb.2 / top), alpha: 1)
             fill = KeyPicture.background.blended(withFraction: CGFloat(top), of: full) ?? full
@@ -276,7 +384,7 @@ final class MousePicture: NSView {
             NSGraphicsContext.saveGraphicsState()
             body(box).addClip()
             NSGradient(starting: full.withAlphaComponent(CGFloat(110.0 / 255 * top)), ending: full.withAlphaComponent(0))?
-                .draw(fromCenter: center, radius: 0, toCenter: center, radius: radius * 2.4, options: [])
+                .draw(fromCenter: center, radius: 0, toCenter: center, radius: reach, options: [])
             NSGraphicsContext.restoreGraphicsState()
         }
         if g502 {
@@ -291,7 +399,18 @@ final class MousePicture: NSView {
             }
         }
         let logo = CGRect(x: center.x - radius, y: center.y - radius, width: 2 * radius, height: 2 * radius)
-        if (pro || g502), let context = NSGraphicsContext.current?.cgContext {
+        if g203 {
+            // The strip along the rear edge, from the sides by the side buttons round the back.
+            NSGraphicsContext.saveGraphicsState()
+            let outline = body(box)
+            outline.addClip()
+            NSBezierPath(rect: CGRect(x: box.minX - box.width, y: box.minY + box.height * 0.55, width: 3 * box.width, height: box.height)).addClip()
+            fill.setStroke()
+            outline.lineWidth = 5
+            outline.stroke()
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        if (pro || g502 || g203), let context = NSGraphicsContext.current?.cgContext {
             Logo.paint(context, logo, fill, KeyPicture.keyOff)
         } else {
             fill.setFill()

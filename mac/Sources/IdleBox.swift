@@ -22,9 +22,9 @@ final class IdleBox: NSObject {
         dimAfter.addItems(withTitles: Array(IdleBox.idleNames.dropFirst(never)))
         dimTo.addItems(withTitles: IdleBox.dimNames)
         turnOff.addItems(withTitles: Array(IdleBox.sleepNames.dropFirst(never)))
-        for (popup, name, hint) in [(dimAfter, "Dim after", "Time without typing before the keys dim"),
-                                    (dimTo, "Dim to", "How bright the keys stay while dimmed"),
-                                    (turnOff, "Turn off after", "Time without typing before the lighting goes off")] {
+        for (popup, name, hint) in [(dimAfter, "Dim after", ""),
+                                    (dimTo, "Dim to", ""),
+                                    (turnOff, "Turn off after", "")] {
             popup.target = self
             popup.action = #selector(picked)
             popup.widthAnchor.constraint(equalToConstant: Rows.controlWidth).isActive = true

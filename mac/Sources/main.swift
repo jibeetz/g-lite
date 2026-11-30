@@ -85,6 +85,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         screens.append(("headset-equalizer", .device("demo|headset")))
         screens.append(("g510-keys", .device("demo|g510")))
         screens.append(("g510-game", .device("demo|g510")))
+        screens.append(("g19-keys", .device("demo|g19")))
+        screens.append(("craft-keys", .device("demo|craft")))
         var next = 0
         Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [unowned self] timer in
             // An open sheet (the device report) is drawn instead of the page under it.
@@ -106,6 +108,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if screens[next].0 == "headset-equalizer" { (self.window.page("demo|headset") as? HeadsetPage)?.showEqualizer() }
             if screens[next].0 == "g510-keys" { (self.window.page("demo|g510") as? G510Page)?.showView(1) }
             if screens[next].0 == "g510-game" { (self.window.page("demo|g510") as? G510Page)?.showView(2) }
+            if screens[next].0 == "g19-keys" { (self.window.page("demo|g19") as? G510Page)?.showView(1) }
+            if screens[next].0 == "craft-keys" { (self.window.page("demo|craft") as? OtherPage)?.showBindings() }
             if screens[next].0 == "g915-game" { (self.window.page("demo|g915") as? LiveKeyboardPage)?.showGame() }
             next += 1
         }

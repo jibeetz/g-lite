@@ -6,8 +6,10 @@ KeyPicture.cs
 KeyboardKinds.cs
 KeyboardPage.cs
 MousePage.cs
+MouseShapes.cs
 HeadsetPage.cs
 ZoneLighting.cs
+StartupEffect.cs
 ZonesPage.cs
 G510.cs
 G510Page.cs
@@ -17,6 +19,8 @@ OtherDevice.cs
 OtherDevicePage.cs
 UpdatePage.cs
 Pages.cs
+DeviceSession.cs
+Presets.cs
 ReportView.cs
 LogsPage.cs
 FoundDevice.cs

@@ -56,9 +56,13 @@ final class HidThread {
 // What one reader has heard on a port. On Windows each open handle gets its own copy of every input report; a port fans its reports
 // out to its readers the same way, so a scan, a screen and the watcher don't take each other's replies.
 final class Reader {
+    // Hears every input report, not only HID++ ones: the G510's and G19's G keys.
+    let all: Bool
     private let condition = NSCondition()
     private var reports: [[UInt8]] = []
     var heard: (([UInt8]) -> Void)?
+
+    init(all: Bool = false) { self.all = all }
 
     func put(_ report: [UInt8]) {
         if let heard = heard { heard(report); return }
@@ -134,14 +138,16 @@ final class Port {
     }
 
     private func deliver(_ report: [UInt8]) {
-        guard report.count >= 7, report[0] == 0x10 || report[0] == 0x11 else { return }
+        let hidpp = report.count >= 7 && (report[0] == 0x10 || report[0] == 0x11)
         gate.lock(); let all = readers; gate.unlock()
-        for reader in all { reader.put(report) }
+        for reader in all where hidpp || reader.all { reader.put(report) }
     }
 
-    func reader() throws -> Reader {
+    // heardAll: called on the HID thread with every input report, one at a time.
+    func reader(heardAll: (([UInt8]) -> Void)? = nil) throws -> Reader {
         try open()
-        let reader = Reader()
+        let reader = Reader(all: heardAll != nil)
+        reader.heard = heardAll
         gate.lock(); readers.append(reader); gate.unlock()
         return reader
     }

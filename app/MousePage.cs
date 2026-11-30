@@ -5,7 +5,6 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
 using System.Linq;
-using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
 class MousePicture : DrawnControl
@@ -16,15 +15,8 @@ class MousePicture : DrawnControl
     MouseLight light;
     int dpi;
     string stage = "", rate = "";
-    // The PRO family's shape (the G Pro Wireless, the PRO X SUPERLIGHTs), from a photo: a dome at each end, nearly straight sides, the
-    // buttons in grooves set in from the sides, the wheel in its slot, side buttons on both sides, the DPI dots and the light on the
-    // palm, drawn as G-Lite's logo. Dex: the PRO X 2 DEX, right-handed, from its photo: narrower at the front than at the rear, a slight
-    // waist on the left below the side buttons. Other mice get a plain rounded shape.
-    public bool Pro, Dex;
-    // The G502 family's shape, traced from a schematic of the G502 LIGHTSPEED: the buttons as blades either side of a strip with the
-    // wheel, the mode button and G9, G7 and G8 on the left, the thumb rest bulging at the left rear, the palm with the logo and the
-    // DPI lights, both lit in the mouse's colour.
-    public bool G502;
+    // The mouse's own shape (MouseShape.For), drawn with its light.
+    public MouseShape Shape = new PlainShape();
 
     public MousePicture()
     {
@@ -55,169 +47,11 @@ class MousePicture : DrawnControl
             case 0x01: return KeyboardView.Scale(color, brightness);
             case 0x0A: return KeyboardView.Scale(color, brightness * (0.5 - 0.5 * Math.Cos(2 * Math.PI * seconds / period)));
             case 0x03: return KeyboardView.Scale(KeyboardView.Hsv(seconds / period, 1, 1), brightness);
+            // One colour stands for them all: the first LED's.
+            case MouseProtocol.EachLed:
+                int first = light.Leds != null && light.Leds.Length > 0 ? light.Leds[0] : light.Color;
+                return KeyboardView.Scale(Color.FromArgb(first >> 16 & 0xFF, first >> 8 & 0xFF, first & 0xFF), brightness);
             default: return Color.Black;
-        }
-    }
-
-    // The outline in its box: the G502's, the DEX's, the PRO family's (a little wider at the rear), or a plain rounded one.
-    GraphicsPath Body(RectangleF box)
-    {
-        if (G502) return G502Body(box);
-        if (!Pro) return Ui.Round(box, box.Width / 2);
-        if (Dex) return DexBody(box);
-        Func<float, float, PointF> at = (across, down) => new PointF(box.X + box.Width * across, box.Y + box.Height * down);
-        var path = new GraphicsPath();
-        path.AddBezier(at(0.5f, 0), at(0.79f, 0), at(0.98f, 0.07f), at(0.985f, 0.22f));
-        path.AddLine(at(0.985f, 0.22f), at(1, 0.7f));
-        path.AddBezier(at(1, 0.7f), at(1, 0.92f), at(0.78f, 1), at(0.5f, 1));
-        path.AddBezier(at(0.5f, 1), at(0.22f, 1), at(0, 0.92f), at(0, 0.7f));
-        path.AddLine(at(0, 0.7f), at(0.015f, 0.22f));
-        path.AddBezier(at(0.015f, 0.22f), at(0.02f, 0.07f), at(0.21f, 0), at(0.5f, 0));
-        path.CloseFigure();
-        return path;
-    }
-
-    // The two button blades at the front with the strip's notch between them, the right side, the rear, and the left side's thumb rest
-    // and side buttons back up to the left blade.
-    static GraphicsPath G502Body(RectangleF box)
-    {
-        Func<float, float, PointF> at = (across, down) => new PointF(box.X + box.Width * across, box.Y + box.Height * down);
-        var path = new GraphicsPath();
-        path.AddLines(new[] { at(0.21f, 0.095f), at(0.477f, 0.018f), at(0.485f, 0.093f), at(0.64f, 0.095f), at(0.621f, 0.002f), at(0.858f, 0.089f) });
-        path.AddBezier(at(0.858f, 0.089f), at(0.9f, 0.12f), at(0.95f, 0.2f), at(0.966f, 0.292f));
-        path.AddLines(new[] { at(0.966f, 0.292f), at(0.992f, 0.704f), at(0.975f, 0.745f) });
-        path.AddBezier(at(0.975f, 0.745f), at(0.96f, 0.9f), at(0.75f, 1), at(0.533f, 1));
-        path.AddBezier(at(0.533f, 1), at(0.35f, 1), at(0.18f, 0.85f), at(0.025f, 0.698f));
-        path.AddLine(at(0.025f, 0.698f), at(0.005f, 0.67f));
-        path.AddBezier(at(0.005f, 0.67f), at(0, 0.55f), at(0.01f, 0.47f), at(0.08f, 0.453f));
-        path.AddLines(new[] { at(0.08f, 0.453f), at(0.1f, 0.45f), at(0.084f, 0.382f), at(0.115f, 0.328f), at(0.098f, 0.28f), at(0.21f, 0.095f) });
-        path.CloseFigure();
-        return path;
-    }
-
-    static GraphicsPath DexBody(RectangleF box)
-    {
-        // Points across (0 left, 1 right) and down (0 front, 1 rear) the box.
-        Func<float, float, PointF> at = (across, down) => new PointF(box.X + box.Width * across, box.Y + box.Height * down);
-        var path = new GraphicsPath();
-        path.AddBezier(at(0.5f, 0), at(0.78f, 0), at(0.92f, 0.06f), at(0.93f, 0.18f));
-        path.AddBezier(at(0.93f, 0.18f), at(0.95f, 0.4f), at(0.99f, 0.55f), at(0.995f, 0.72f));
-        path.AddBezier(at(0.995f, 0.72f), at(1, 0.92f), at(0.78f, 1), at(0.5f, 1));
-        path.AddBezier(at(0.5f, 1), at(0.2f, 1), at(0, 0.9f), at(0.005f, 0.75f));
-        path.AddBezier(at(0.005f, 0.75f), at(0.01f, 0.62f), at(0.07f, 0.58f), at(0.07f, 0.5f));
-        path.AddBezier(at(0.07f, 0.5f), at(0.07f, 0.38f), at(0.04f, 0.28f), at(0.05f, 0.2f));
-        path.AddBezier(at(0.05f, 0.2f), at(0.06f, 0.06f), at(0.22f, 0), at(0.5f, 0));
-        path.CloseFigure();
-        return path;
-    }
-
-    // The plain shape and the PRO family's: their outline, the buttons' grooves, the wheel and the PRO's side buttons and DPI dots.
-    void DrawBody(Graphics graphics, RectangleF body)
-    {
-        float x = body.X, y = body.Y, width = body.Width, height = body.Height;
-        // Where the buttons end.
-        float split = height * (Dex ? 0.46f : Pro ? 0.45f : 0.4f);
-        // Side buttons: both sides on the G Pro's family (ambidextrous), the left only on the DEX.
-        if (Pro)
-            foreach (var side in Dex ? new[] { 0f } : new[] { 0f, 1f })
-                foreach (var buttonTop in Dex ? new[] { 0.28f, 0.45f } : new[] { 0.44f, 0.53f })
-                    Ui.Fill(graphics, new RectangleF(x + (Dex ? width * 0.05f : side * width) - 2.5f * DpiScale, y + height * buttonTop,
-                        5 * DpiScale, height * (Dex ? 0.16f : 0.085f)), 2 * DpiScale, Theme.KeyOff, Theme.Border);
-        using (var path = Body(body))
-        {
-            using (var brush = new SolidBrush(Theme.KeyOff)) graphics.FillPath(brush, path);
-            graphics.SetClip(path);
-            using (var pen = new Pen(Theme.PictureBackground, 1.5f * DpiScale))
-            {
-                graphics.DrawLine(pen, x + width / 2, y, x + width / 2, y + split);
-                if (Pro)
-                {
-                    // The buttons' outer grooves, from the notch near the front to where they end (the DEX's, from its photo).
-                    float notch = Dex ? 0.12f : 0.1f, leftTop = Dex ? 0.12f : 0.07f, leftBottom = Dex ? 0.15f : 0.1f,
-                        rightTop = Dex ? 0.91f : 0.93f, rightBottom = Dex ? 0.89f : 0.9f;
-                    // The buttons' rear corners are rounded, as on the mouse.
-                    float corner = width * 0.06f, left = x + width * leftBottom, right = x + width * rightBottom, bottom = y + split;
-                    using (var grooves = new GraphicsPath())
-                    {
-                        grooves.AddLine(x, y + height * notch, x + width * leftTop, y + height * notch);
-                        grooves.AddLine(x + width * leftTop, y + height * notch, left, bottom - corner);
-                        grooves.AddBezier(left, bottom - corner, left, bottom - corner * 0.45f, left + corner * 0.45f, bottom, left + corner, bottom);
-                        grooves.AddLine(left + corner, bottom, right - corner, bottom);
-                        grooves.AddBezier(right - corner, bottom, right - corner * 0.45f, bottom, right, bottom - corner * 0.45f, right, bottom - corner);
-                        grooves.AddLine(right, bottom - corner, x + width * rightTop, y + height * notch);
-                        grooves.AddLine(x + width * rightTop, y + height * notch, x + width, y + height * notch);
-                        graphics.DrawPath(pen, grooves);
-                    }
-                }
-                else graphics.DrawLine(pen, x, y + split, x + width, y + split);
-            }
-            graphics.ResetClip();
-            using (var pen = new Pen(Theme.Border)) graphics.DrawPath(pen, path);
-        }
-        if (Pro)
-        {
-            // The wheel in its slot, ridged.
-            var slot = Dex ? new RectangleF(x + width * 0.43f, y + height * 0.135f, width * 0.15f, height * 0.165f)
-                : new RectangleF(x + width * 0.415f, y + height * 0.11f, width * 0.17f, height * 0.17f);
-            Ui.Fill(graphics, slot, slot.Width * 0.35f, Theme.PictureBackground, Theme.PictureBackground);
-            var wheel = new RectangleF(slot.X + slot.Width * 0.25f, slot.Y + slot.Height * 0.08f, slot.Width * 0.5f, slot.Height * 0.84f);
-            Ui.Fill(graphics, wheel, wheel.Width / 2, Theme.Border, Theme.Border);
-            using (var pen = new Pen(Theme.PictureBackground, 1 * DpiScale))
-                for (int ridge = 1; ridge < 8; ridge++)
-                    graphics.DrawLine(pen, wheel.X + 1 * DpiScale, wheel.Y + wheel.Height * ridge / 8, wheel.Right - 1 * DpiScale, wheel.Y + wheel.Height * ridge / 8);
-        }
-        if (Pro && !Dex)
-            using (var brush = new SolidBrush(Theme.Border))
-                for (int dot = 0; dot < 3; dot++)
-                    graphics.FillEllipse(brush, x + width / 2 - 1.5f * DpiScale, y + height * (0.485f + dot * 0.03f), 3 * DpiScale, 3 * DpiScale);
-        if (!Pro)
-            Ui.Fill(graphics, new RectangleF(x + width / 2 - 4 * DpiScale, y + height * 0.12f, 8 * DpiScale, height * 0.17f),
-                4 * DpiScale, Theme.PictureBackground, Theme.PictureBackground);
-    }
-
-    // The G502, in points across (0 left, 1 right) and down (0 front, 1 rear) its box, traced from the schematic.
-    void DrawG502(Graphics graphics, RectangleF body)
-    {
-        Func<float, float, PointF> at = (across, down) => new PointF(body.X + body.Width * across, body.Y + body.Height * down);
-        using (var path = Body(body))
-        {
-            using (var brush = new SolidBrush(Theme.KeyOff)) graphics.FillPath(brush, path);
-            graphics.SetClip(path);
-            using (var pen = new Pen(Theme.PictureBackground, 1.5f * DpiScale) { LineJoin = LineJoin.Round })
-            {
-                // The strip between the buttons, each button's rear edge, and its outer edge along G7 and G8.
-                graphics.DrawLine(pen, at(0.485f, 0.093f), at(0.523f, 0.549f));
-                graphics.DrawLine(pen, at(0.64f, 0.095f), at(0.658f, 0.52f));
-                graphics.DrawLine(pen, at(0.255f, 0.563f), at(0.52f, 0.5f));
-                graphics.DrawLine(pen, at(0.66f, 0.47f), at(0.905f, 0.513f));
-                graphics.DrawLines(pen, new[] { at(0.234f, 0.095f), at(0.22f, 0.43f), at(0.255f, 0.563f) });
-                graphics.DrawLine(pen, at(0.105f, 0.274f), at(0.23f, 0.262f));
-                graphics.DrawLine(pen, at(0.109f, 0.289f), at(0.25f, 0.561f));
-                // The palm: its front edge across to the right side, its rear edge round the logo, and the rear's split.
-                graphics.DrawLines(pen, new[] { at(0.192f, 0.624f), at(0.659f, 0.527f), at(0.88f, 0.546f), at(0.878f, 0.668f) });
-                graphics.DrawBezier(pen, at(0.878f, 0.668f), at(0.9f, 0.7f), at(0.95f, 0.71f), at(0.975f, 0.745f));
-                graphics.DrawBezier(pen, at(0.209f, 0.626f), at(0.215f, 0.72f), at(0.27f, 0.78f), at(0.523f, 0.833f));
-                graphics.DrawLine(pen, at(0.523f, 0.833f), at(0.523f, 1));
-                graphics.DrawLine(pen, at(0.586f, 0.835f), at(0.611f, 1));
-            }
-            graphics.ResetClip();
-            using (var pen = new Pen(Theme.Border)) graphics.DrawPath(pen, path);
-        }
-        // The wheel in its slot, then the mode button and G9 below it; the arrows either side for its tilt.
-        var slot = new RectangleF(at(0.505f, 0.16f), new SizeF(body.Width * 0.135f, body.Height * 0.175f));
-        Ui.Fill(graphics, slot, slot.Width * 0.3f, Theme.PictureBackground, Theme.PictureBackground);
-        var wheel = new RectangleF(slot.X + slot.Width * 0.22f, slot.Y + slot.Height * 0.08f, slot.Width * 0.56f, slot.Height * 0.84f);
-        Ui.Fill(graphics, wheel, wheel.Width * 0.3f, Theme.Border, Theme.Border);
-        using (var pen = new Pen(Theme.PictureBackground, 1 * DpiScale))
-            for (int ridge = 1; ridge < 8; ridge++)
-                graphics.DrawLine(pen, wheel.X + 1 * DpiScale, wheel.Y + wheel.Height * ridge / 8, wheel.Right - 1 * DpiScale, wheel.Y + wheel.Height * ridge / 8);
-        foreach (var button in new[] { new RectangleF(at(0.515f, 0.357f), new SizeF(body.Width * 0.125f, body.Height * 0.066f)),
-            new RectangleF(at(0.52f, 0.435f), new SizeF(body.Width * 0.12f, body.Height * 0.078f)) })
-            Ui.Fill(graphics, button, 2 * DpiScale, Theme.KeyOff, Theme.PictureBackground);
-        using (var brush = new SolidBrush(Theme.Border))
-        {
-            graphics.FillPolygon(brush, new[] { at(0.405f, 0.25f), at(0.44f, 0.237f), at(0.44f, 0.263f) });
-            graphics.FillPolygon(brush, new[] { at(0.73f, 0.25f), at(0.695f, 0.237f), at(0.695f, 0.263f) });
         }
     }
 
@@ -225,43 +59,36 @@ class MousePicture : DrawnControl
     {
         var graphics = Begin(e);
         // The mouse and its text centred together, the text counted at a fixed width so the picture doesn't move as the DPI does.
-        float height = Height - 16 * DpiScale, width = height * (G502 ? 0.57f : Dex ? 0.54f : Pro ? 0.5f : 0.6f), y = 8 * DpiScale;
+        float height = Height - 16 * DpiScale, width = height * Shape.Aspect, y = 8 * DpiScale;
         float x = Math.Max(8 * DpiScale, (Width - width - TextGap * DpiScale - TextWidth * DpiScale) / 2);
         var body = new RectangleF(x, y, width, height);
-        if (G502) DrawG502(graphics, body);
-        else DrawBody(graphics, body);
+        Shape.Draw(graphics, body);
 
         var color = Glow(clock.Elapsed.TotalSeconds);
         int max = Math.Max(color.R, Math.Max(color.G, color.B));
-        float radius = width * (G502 ? 0.09f : Dex ? 0.1f : Pro ? 0.12f : 0.17f), centerX = x + width * (G502 ? 0.4f : 0.5f),
-            centerY = y + height * (G502 ? 0.686f : Dex ? 0.74f : Pro ? 0.75f : 0.68f);
-        var fill = Theme.KeyOff;
+        float radius = width * Shape.LightRadius, centerX = x + width * Shape.LightAt.X, centerY = y + height * Shape.LightAt.Y;
+        var fill = Shape.Unlit;
         if (max > 0)
         {
             var full = Color.FromArgb(color.R * 255 / max, color.G * 255 / max, color.B * 255 / max);
             fill = Ui.Mix(Theme.PictureBackground, full, max / 255.0);
             using (var glowPath = new GraphicsPath())
             {
-                glowPath.AddEllipse(centerX - radius * 2.4f, centerY - radius * 2.4f, radius * 4.8f, radius * 4.8f);
+                float reach = radius * Shape.GlowReach;
+                glowPath.AddEllipse(centerX - reach, centerY - reach, 2 * reach, 2 * reach);
                 using (var glowBrush = new PathGradientBrush(glowPath)
                 {
                     CenterColor = Color.FromArgb((int)(110 * max / 255.0), full),
                     SurroundColors = new[] { Color.FromArgb(0, full) }
                 })
                 {
-                    using (var clip = Body(body)) graphics.SetClip(clip);
+                    using (var clip = Shape.Outline(body)) graphics.SetClip(clip);
                     graphics.FillPath(glowBrush, glowPath);
                     graphics.ResetClip();
                 }
             }
         }
-        else fill = Pro || G502 ? Theme.Border : Theme.PictureBackground;
-        if (G502)
-            using (var pen = new Pen(fill, 1.5f * DpiScale) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-                for (int dpiLight = 0; dpiLight < 3; dpiLight++)
-                    graphics.DrawLine(pen, x + width * 0.183f, y + height * (0.459f + dpiLight * 0.036f), x + width * 0.168f, y + height * (0.483f + dpiLight * 0.036f));
-        if (Pro || G502) Logo.Paint(graphics, new RectangleF(centerX - radius, centerY - radius, 2 * radius, 2 * radius), fill, Theme.KeyOff);
-        else using (var brush = new SolidBrush(fill)) graphics.FillEllipse(brush, centerX - radius, centerY - radius, 2 * radius, 2 * radius);
+        Shape.DrawLight(graphics, body, new RectangleF(centerX - radius, centerY - radius, 2 * radius, 2 * radius), fill);
 
         float textX = x + width + TextGap * DpiScale, top = Height / 2f - 46 * DpiScale;
         var bigFont = Ui.Get(27f, Ui.Semibold);
@@ -286,13 +113,16 @@ class MousePage : DevicePage
     MouseProtocol.State state;
     bool loading, dirty, lightSet;
     int sequence;
-    readonly Timer debounce = new Timer { Interval = 120 }, watch = new Timer { Interval = 5000 };
-    readonly Toggle invert;
+    readonly Timer debounce = new Timer { Interval = 120 }, watch = new Timer { Interval = 5000 },
+        ledRelease = new Timer { Interval = 1000 };
+    readonly Toggle invert, startupToggle, demoToggle;
+    // The power-on settings the mouse has, as read (StartupEffect); null before. Kept on the mouse, apart from Save to mouse.
+    Dictionary<int, bool> powerOn;
     readonly SegmentedPicker viewPick;
     // Settings' sections and the rows a mouse may not have, in design units; the Bindings view's buttons, one row each.
     readonly RowLayout layout;
     readonly RoundedBox sensitivity, lighting, buttonsBox;
-    readonly int stageRow, rateRow, invertRow, noteRow, effectRowY, colorRow, brightRow, speedRow;
+    readonly int stageRow, rateRow, invertRow, noteRow, effectRowY, ledRow, colorRow, brightRow, speedRow, startupRow, demoRow;
     readonly RowText stageText, rateText, effectText, colorText, brightText, speedText;
     readonly Label buttonsHeading;
     const int PictureHeight = 168, PickerWidth = 336, NotePadding = 14;
@@ -302,10 +132,17 @@ class MousePage : DevicePage
     bool showingButtons, spying;
     ButtonSpy spy;
 
-    internal override bool Busy { get { return debounce.Enabled; } }
+    internal override bool Busy { get { return debounce.Enabled || base.Busy; } }
+
+    // G HUB or LGS running the mouse in host mode (LeaveHostMode), else null.
+    List<LogitechSoftware> hostSoftware;
+    // The profile whose edits a save found the mouse taken for (TakenSinceRead), else -1.
+    int editsSector = -1;
 
     readonly Label speedValue, brightValue, dpiValue;
-    readonly SegmentedPicker stages, rates;
+    readonly SegmentedPicker stages, rates, profilePicker, ledPicker;
+    // Each LED: the LED the colour row edits, by its place in the state's Leds.
+    int pickedLed;
     readonly Dropdown effects;
     readonly ColorRow colors;
     readonly Slider speed, bright, dpi;
@@ -319,27 +156,25 @@ class MousePage : DevicePage
     {
         this.mouse = mouse;
         debounce.Tick += (s, e) => { debounce.Stop(); Send(); };
+        ledRelease.Tick += (s, e) => { ledRelease.Stop(); ReleaseLogo(); };
         backupsButton = BackupsButton("mouse's profile");
         backupsButton.Click += (s, e) => ShowBackups();
 
         // The picture stays above the rows, which scroll under it.
         picture = Ui.Add(this, new MousePicture(), 20, BodyTop, Rows.Width, PictureHeight);
-        string upper = found.Name.ToUpperInvariant();
-        picture.Pro = Regex.IsMatch(upper, @"\bPRO\b");
-        picture.Dex = Regex.IsMatch(upper, @"\bDEX\b");
-        picture.G502 = upper.Contains("G502");
-        var sheet = UseBody(BodyTop + PictureHeight + 12).Sheet;
+        picture.Shape = MouseShape.For(found.Name);
+        var sheet = UseBody(BodyTop + PictureHeight + PictureGap).Sheet;
         layout = new RowLayout(sheet);
 
         // Sensitivity first: DPI is what's changed most, and some mice have no lighting. Rows a mouse doesn't have go once it's read.
         Label heading;
         sensitivity = layout.Section("Sensitivity", out heading);
         stageRow = layout.Row(sensitivity);
-        stageText = Rows.Row(sensitivity, stageRow, "DPI stage", "The DPI buttons switch between these");
+        stageText = Rows.Row(sensitivity, stageRow, "DPI stage", "Switched by the DPI buttons");
         stages = Rows.Picker(sensitivity, stageRow, "DPI stage", new string[0], PickerWidth);
         stages.Picked += index => { current.Stage = index; current.Dpi = state.Stages[index]; Changed(true); };
         int dpiRow = layout.Row(sensitivity);
-        Rows.Row(sensitivity, dpiRow, "DPI", "The picked stage's sensitivity");
+        Rows.Row(sensitivity, dpiRow, "DPI", "");
         dpi = Rows.Slider(sensitivity, dpiRow, "DPI", out dpiValue);
         dpi.Step = 1;
         // DPI always applies: off only on a read-only mouse, which shows its value.
@@ -355,7 +190,7 @@ class MousePage : DevicePage
             Changed(true);
         };
         invertRow = layout.Row(sensitivity);
-        Rows.Row(sensitivity, invertRow, "Invert scrolling", "The wheel scrolls the other way");
+        Rows.Row(sensitivity, invertRow, "Invert scrolling", "");
         invert = Rows.Toggle(sensitivity, invertRow, "Invert scrolling");
         invert.Changed += () => SetInvert(invert.Checked);
 
@@ -371,28 +206,48 @@ class MousePage : DevicePage
             var effect = Effects[index];
             var edited = Light();
             edited.Effect = effect.Id;
+            if (effect.Id == MouseProtocol.EachLed && state != null && (edited.Leds == null || edited.Leds.Length != state.Leds.Length))
+                edited.Leds = Enumerable.Repeat(edited.Color, state.Leds.Length).ToArray();
             if (effect.Speed && (edited.Period < effect.MinPeriod || edited.Period > effect.MaxPeriod))
                 edited.Period = effect.DefaultPeriod;
             Changed(true);
         };
+        ledRow = layout.Row(lighting);
+        Rows.Row(lighting, ledRow, "LED", "The one the colour sets");
+        ledPicker = Rows.Picker(lighting, ledRow, "LED", new[] { "–" });
+        ledPicker.Picked += index => { pickedLed = Math.Max(0, index); RefreshControls(); };
         colorRow = layout.Row(lighting);
-        colorText = Rows.Row(lighting, colorRow, "Color", "The effect's color");
+        colorText = Rows.Row(lighting, colorRow, "Color", "");
         colors = new ColorRow(lighting, Rows.Width - Rows.Inset - ColorRow.Widest, colorRow + (Ui.RowHeight - ColorRow.Size) / 2, true);
-        colors.Picked += color => { Light().Color = color; Changed(true); };
+        colors.Picked += color =>
+        {
+            var edited = Light();
+            if (EachLed(edited)) edited.Leds[pickedLed] = color; else edited.Color = color;
+            Changed(true);
+        };
         brightRow = layout.Row(lighting);
-        brightText = Rows.Row(lighting, brightRow, "Brightness", "How bright the light is");
+        brightText = Rows.Row(lighting, brightRow, "Brightness", "");
         bright = Rows.Slider(lighting, brightRow, "Brightness", out brightValue);
         bright.Changed += (s, e) => { Light().Bright = Math.Max(1, bright.Value); Changed(false); };
         speedRow = layout.Row(lighting);
-        speedText = Rows.Row(lighting, speedRow, "Speed", "How fast the effect moves");
+        speedText = Rows.Row(lighting, speedRow, "Speed", "");
         speed = Rows.Slider(lighting, speedRow, "Speed", out speedValue);
         speed.Changed += (s, e) =>
         {
             var edited = Light();
-            var effect = MouseProtocol.EffectById(edited.Effect);
+            var effect = Effects.FirstOrDefault(info => info.Id == edited.Effect);
+            if (effect == null || !effect.Speed) return;
             edited.Period = SpeedScale.Period(speed.Value, effect.MinPeriod, effect.MaxPeriod);
             Changed(false);
         };
+        startupRow = layout.Row(lighting);
+        Rows.Row(lighting, startupRow, "Startup effect", "Plays when the mouse powers on; kept on the mouse");
+        startupToggle = Rows.Toggle(lighting, startupRow, "Startup effect");
+        startupToggle.Changed += () => SetPowerOn(StartupEffect.Effect, startupToggle.Checked);
+        demoRow = layout.Row(lighting);
+        Rows.Row(lighting, demoRow, "Demo at startup", "Plays from power-on until an effect is set; kept on the mouse");
+        demoToggle = Rows.Toggle(lighting, demoRow, "Demo at startup");
+        demoToggle.Changed += () => SetPowerOn(StartupEffect.Demo, demoToggle.Checked);
         effectRowY = effectRow;
         watch.Tick += (s, e) => Watch();
         if (!Manual) watch.Start();
@@ -410,11 +265,31 @@ class MousePage : DevicePage
         saveButton = Ui.Add(this, new FlatButton { Style = ButtonStyle.Primary, Text = "Save to mouse" }, 496, 685, 140, 32);
         saveButton.Click += (s, e) => Save();
         InFooter(saveButton);
+        // The onboard profiles, like a keyboard's M1 to M3: the one picked runs on the mouse and is the one saved to.
+        profilePicker = Ui.Add(this, new SegmentedPicker { AccessibleName = "Onboard profile", Visible = false }, 264, 685, 144, 32);
+        profilePicker.Picked += index =>
+        {
+            if (!loading && state != null && index >= 0 && index < state.Profiles.Length) SwitchProfile(state.Profiles[index]);
+        };
+        FooterPicker = profilePicker;
+        InFooter(profilePicker);
 
         RefreshControls();
     }
 
     EffectInfo[] Effects { get { return state != null ? state.Effects : mouse.Effects; } }
+
+    // The light gives each LED its own colour, and pickedLed is one of them.
+    bool EachLed(MouseLight light)
+    {
+        return light != null && light.Effect == MouseProtocol.EachLed && light.Leds != null && pickedLed < light.Leds.Length;
+    }
+
+    // The G203 LIGHTSYNC's three, from left to right (g203-led); other counts by number.
+    static string[] LedNames(int count)
+    {
+        return count == 3 ? new[] { "Left", "Middle", "Right" } : Enumerable.Range(1, count).Select(number => number.ToString()).ToArray();
+    }
 
     MouseLight Light()
     {
@@ -474,7 +349,7 @@ class MousePage : DevicePage
         bool ready = state != null;
         var light = current.Light;
         var effect = light == null ? null : Effects.FirstOrDefault(info => info.Id == light.Effect);
-        bool lit = ready && state.Zones.Count > 0, known = lit && effect != null, live = ready && !state.ReadOnly;
+        bool lit = ready && state.HasLight, known = lit && effect != null, live = ready && !state.ReadOnly;
         // The G300 (SaveOnly) has no brightness: each colour is on or off.
         bool color = known && effect.Color, hasSpeed = known && effect.Speed,
             hasBrightness = known && light.Effect != 0x00 && !state.SaveOnly;
@@ -484,25 +359,38 @@ class MousePage : DevicePage
         layout.ShowRow(sensitivity, stageRow, !ready || hasStages);
         layout.ShowRow(sensitivity, rateRow, !ready || state.Rates.Length > 0);
         layout.ShowRow(sensitivity, invertRow, ready && state.CanInvert);
-        layout.ShowSection(lighting, lightRows || unsupported);
+        layout.ShowSection(lighting, lightRows || unsupported || (ready && powerOn != null && powerOn.Count > 0));
         layout.ShowRow(lighting, noteRow, unsupported);
-        foreach (int row in new[] { effectRowY, colorRow, speedRow }) layout.ShowRow(lighting, row, lightRows);
+        foreach (int row in new[] { effectRowY, speedRow }) layout.ShowRow(lighting, row, lightRows);
+        layout.ShowRow(lighting, ledRow, ready && state.Leds.Length > 0 && light != null && light.Effect == MouseProtocol.EachLed);
+        layout.ShowRow(lighting, colorRow, lightRows && (!ready || Effects.Any(info => info.Color)));
         // The G300 (SaveOnly) has no brightness at all.
         layout.ShowRow(lighting, brightRow, lightRows && !(ready && state.SaveOnly));
+        ShowPowerOn(StartupEffect.Effect, startupRow, startupToggle);
+        ShowPowerOn(StartupEffect.Demo, demoRow, demoToggle);
         bool canBind = ready && state.ButtonCount > 0 && state.Buttons != null;
         if (!canBind && showingButtons) ShowView(false);
         PlaceView();
         // The light as saved on the mouse when there's no record of it shows no effect, so the row says why.
-        effectText.Hint.Text = found.LightIsLiveOnly ? "Live only: not saved to the mouse"
+        effectText.Hint.Text = LiveOnly ? "Live only: not saved to the mouse"
             : lit && light == null ? "As saved on the mouse"
-            : "What the lighting does";
+            : "";
         var effectNames = Effects.Select(info => info.Name).ToList();
         if (!effectNames.SequenceEqual(effects.Items)) { effects.Items.Clear(); effects.Items.AddRange(effectNames); }
         effects.Enabled = lit && live;
         effects.Index = known ? Array.FindIndex(Effects, info => info.Id == light.Effect) : -1;
         effects.Invalidate();
         colorText.Enable(color);
-        colors.RefreshControls(light == null ? 0xFFFFFF : light.Color, color, live);
+        colors.RefreshControls(light == null ? 0xFFFFFF : EachLed(light) ? light.Leds[pickedLed] : light.Color, color, live);
+        if (ready && state.Leds.Length > 0)
+        {
+            var names = LedNames(state.Leds.Length);
+            if (!names.SequenceEqual(ledPicker.Items)) ledPicker.Items = names;
+            if (pickedLed >= names.Length) pickedLed = 0;
+            ledPicker.Index = pickedLed;
+            ledPicker.Enabled = live;
+            ledPicker.Invalidate();
+        }
         brightText.Enable(hasBrightness);
         bright.Enabled = hasBrightness && live;
         // At 0 only when it doesn't apply, its value blank then; a read-only mouse's shows its value.
@@ -541,15 +429,29 @@ class MousePage : DevicePage
         rates.Enabled = rateOn;
         rates.Invalidate();
         rateText.Enable(rateOn);
-        rateText.Hint.Text = ready && state.Onboard && state.Savable ? "In Hz, applies when you save"
-            : ready && state.Onboard && !state.ReadOnly ? "In Hz, set by the saved profile"
-            : "How often the mouse reports, in Hz";
+        rateText.Hint.Text = ready && state.Onboard && state.Savable ? "In Hz, on save"
+            : ready && state.Onboard && !state.ReadOnly ? "In Hz, from the profile"
+            : "In Hz";
         invert.Checked = ready && state.Inverted;
         viewPick.Visible = canBind;
         viewPick.Index = showingButtons ? 1 : 0;
         SyncButtons();
         saveButton.Enabled = ready && state.Savable && dirty && Keepable;
         saveButton.Visible = ready ? state.Writable : mouse.HasFactory;
+        bool picking = ready && live && state.Writable && state.Profiles.Length > 1;
+        var profileNames = picking ? state.Profiles.Select(sector => "P" + sector).ToArray() : new string[0];
+        if (!profileNames.SequenceEqual(profilePicker.Items))
+        {
+            profilePicker.Items = profileNames;
+            // Five at 48 left the status line too little room ("Applied to the mouse, not saved on it yet" was cut).
+            profilePicker.Width = (int)Math.Round((profileNames.Length > 3 ? 36 : 48) * Math.Max(1, profileNames.Length) * Ui.DpiScale);
+            PerformLayout();
+        }
+        profilePicker.Index = picking ? Array.IndexOf(state.Profiles, state.Sector) : -1;
+        profilePicker.Visible = picking;
+        FooterPickerShown = picking;
+        profilePicker.Invalidate();
+        saveButton.Text = picking && profilePicker.Index >= 0 ? "Save to P" + state.Sector : "Save to mouse";
         backupsButton.Visible = mouse.HasFactory || (ready && state.Writable);
 
         picture.Display(lit ? light : new MouseLight { Effect = 0 }, ready ? current.Dpi : 0,
@@ -564,7 +466,9 @@ class MousePage : DevicePage
     void Changed(bool now)
     {
         if (loading || state == null) return;
-        dirty = true;
+        // A live-only light changed alone would turn Save on and the status to not saved until it's kept: they flickered while a
+        // slider moved.
+        if (!LiveOnly || !SavedButLight) dirty = true;
         sequence++;
         Edited();
         RefreshControls();
@@ -578,6 +482,8 @@ class MousePage : DevicePage
     protected override void ClearStatus()
     {
         if (state == null) { ShowStatus(""); return; }
+        if (hostSoftware != null) { ShowHostMode(hostSoftware, "mouse"); return; }
+        if (state.Host) { ShowStatus(StillHost, true); return; }
         if (!state.ProfileOk) { ShowBroken(); return; }
         if (state.ReadOnly) { ShowStatus("Read only: G-Lite shows this mouse's settings but can't change them yet"); return; }
         if (!Keepable) { ShowStatus("No button is set to Left click. Set one to save.", true); return; }
@@ -601,8 +507,8 @@ class MousePage : DevicePage
                 + " when saved to the mouse");
             return;
         }
-        // Only formats 2 and 3 (and the G9x pages) get their LED records written; on formats 4 to 8 a light set stays live.
-        bool liveLight = state.Savable && !state.Flash && !state.SaveOnly && state.Zones.Count > 0
+        // Only formats 2 and 3 (and the G9x pages) get their LED records written; on formats 1 and 4 to 8 a light set stays live.
+        bool liveLight = state.Savable && !state.Flash && !state.SaveOnly && state.HasLight
             && !MouseProtocol.State.KnownFormat(state.Format)
             && stored != null && current.Light != null && !current.Light.Same(stored.Light);
         ShowStatus(!dirty ? "Matches the mouse"
@@ -637,14 +543,20 @@ class MousePage : DevicePage
         else ShowStatus(bad + " G-Lite can't repair it on this mouse.", true);
     }
 
+    // With the profiles in the footer, the menu names the one it restores and each backup's: a backup restores only the profile it
+    // was taken from, running.
     void ShowBackups()
     {
         bool canRestore = state != null && state.Writable && !state.Fresh && mouse.HasFactory;
-        BackupMenu(backupsButton, BackupId, canRestore ? "Restore the factory profile" : null, () => Restore(null, "the factory profile"),
+        bool named = state != null && state.Profiles.Length > 1;
+        string factory = "the factory profile" + (named ? " to P" + state.Sector : "");
+        BackupMenu(backupsButton, BackupId, canRestore ? "Restore " + factory : null, () => Restore(null, factory),
             entry =>
             {
                 var data = entry.Get(state == null ? "" : state.Key);
-                return data == null ? "another profile" : mouse.Describe(data);
+                if (data != null) return (named ? "P" + state.Sector + ", " : "") + mouse.Describe(data);
+                int sector = named ? state.Profiles.FirstOrDefault(profile => entry.Get(profile.ToString("X4")) != null) : 0;
+                return sector > 0 ? "P" + sector + ", " + mouse.Describe(entry.Get(sector.ToString("X4"))) : "another profile";
             },
             entry => Usable(entry) != null, entry => Restore(Usable(entry), "the backup from " + When(entry)));
     }
@@ -652,14 +564,17 @@ class MousePage : DevicePage
     void Save()
     {
         var want = current.Clone();
-        if (found.LightIsLiveOnly) want.Light = null;
+        if (LiveOnly) want.Light = null;
         var deviceState = state;
         debounce.Stop();
         saveButton.Enabled = false;
         ShowStatus("Saving to the mouse…");
         LogUserAction("Save to mouse");
+        bool taken = false;
         RunOnDevice(hidpp =>
         {
+            taken = TakenSinceRead(hidpp, deviceState);
+            if (taken) return;
             if (deviceState.Fresh) { mouse.Setup(hidpp, deviceState, want); return; }
             var now = mouse.ReadProfile(hidpp, deviceState);
             if (!Intact(deviceState, now)) throw new RefusedException("The profile on the mouse is damaged, not touching it");
@@ -667,8 +582,51 @@ class MousePage : DevicePage
             mouse.Save(hidpp, deviceState, now, want);
         }, () =>
         {
+            if (taken) { editsSector = deviceState.Sector; Note = NotWritten; Load(); return; }
             lightSet = false;
             Note = "Saved to the mouse";
+            Load();
+        });
+    }
+
+    const string NotWritten = "Nothing changed on the mouse: it left its onboard profiles since it was read.";
+
+    // G HUB takes the mouse off its onboard profiles when it starts, which this screen only sees when it reads the mouse. Written
+    // then, the profile would race G HUB's own writes, and the mouse refuses to load it (fn 3 error 02, a G Pro Wireless, 2026-11-29).
+    bool TakenSinceRead(Hidpp hidpp, MouseProtocol.State deviceState)
+    {
+        if (deviceState.ProfilesFeature == 0 || hidpp.Call(deviceState.ProfilesFeature, 2)[0] == 1) return false;
+        Log.Add(DeviceLabel, "found", "the mouse left its onboard profiles: nothing changed on it");
+        return true;
+    }
+
+    // Unsaved changes are dropped, as on a keyboard's M keys: the screen shows the picked profile as saved.
+    void SwitchProfile(int sector)
+    {
+        if (state == null || sector == state.Sector) return;
+        LogUserAction("Switch to P" + sector);
+        debounce.Stop();
+        sequence++;
+        DropPreset();
+        lightSet = false;
+        dirty = false;
+        buttonRows.Recording = -1;
+        saveButton.Enabled = false;
+        var deviceState = state;
+        ShowStatus("Switching to P" + sector + "…");
+        bool taken = false;
+        RunOnDevice(hidpp =>
+        {
+            // Turning a profile on writes the directory.
+            taken = TakenSinceRead(hidpp, deviceState);
+            if (!taken) MouseProtocol.RunProfile(hidpp, deviceState, sector);
+        }, () =>
+        {
+            if (taken) Note = NotWritten;
+            Load();
+        }, message =>
+        {
+            ShowStatus(message, true);
             Load();
         });
     }
@@ -682,20 +640,24 @@ class MousePage : DevicePage
         saveButton.Enabled = false;
         ShowStatus("Restoring " + what + "…");
         LogUserAction("Restore " + what);
+        bool taken = false;
         RunOnDevice(hidpp =>
         {
+            taken = TakenSinceRead(hidpp, deviceState);
+            if (taken) return;
             var now = mouse.ReadProfile(hidpp, deviceState);
             Backups.Save(BackupId, new Dictionary<string, byte[]> { { deviceState.Key, now } }, DeviceLabel);
             mouse.Restore(hidpp, deviceState, now, data);
         }, () =>
         {
             lightSet = false;
-            Note = "Restored " + what;
+            Note = taken ? NotWritten : "Restored " + what;
             Load();
         });
     }
 
-    void Send()
+    // again: the kept light sent when the screen loads, which leaves the status as Load put it (Saved to the mouse, after a save).
+    void Send(bool again = false)
     {
         var want = current.Clone();
         var deviceState = state;
@@ -707,17 +669,22 @@ class MousePage : DevicePage
             if (!deviceState.Onboard && want.Rate > 0 && want.Rate != deviceState.Rate && (sent == null || sent.Rate != want.Rate)
                 && deviceState.Rates.Contains(want.Rate))
                 mouse.SetRate(hidpp, want.Rate);
-            if (want.Light != null && deviceState.Zones.Count > 0 && (sent == null || !want.Light.Same(sent.Light)))
+            if (want.Light != null && deviceState.HasLight && (sent == null || !want.Light.Same(sent.Light)))
             {
                 mouse.SetLight(hidpp, deviceState, want.Light);
-                lightSet = !found.LightIsLiveOnly && !want.Light.Same(deviceState.Light);
+                lightSet = !LiveOnly && !want.Light.Same(deviceState.Light);
             }
             sent = want;
         }, () =>
         {
+            ReleaseSoon(deviceState);
             if (startedAt != sequence) return;
-            if (found.LightIsLiveOnly && want.Light != null) Keep(want.Light);
-            ClearStatus();
+            if (LiveOnly && want.Light != null) Keep(want.Light);
+            if (!again) ClearStatus();
+        }, message =>
+        {
+            ReleaseSoon(deviceState);
+            ShowStatus(message, true);
         });
     }
 
@@ -787,7 +754,7 @@ class MousePage : DevicePage
         if (spying || found.Path == null || !found.Has(0x8110)) return;
         spying = true;
         byte feature = 0;
-        RunOnDevice(hidpp => { feature = hidpp.FeatureIndex(0x8110); hidpp.Call(feature, 1); }, () =>
+        RunOnDevice(hidpp => feature = MouseProtocol.StartButtonSpy(hidpp), () =>
         {
             if (!spying || spy != null) return;
             try
@@ -807,7 +774,7 @@ class MousePage : DevicePage
         if (!spying) return;
         spying = false;
         if (spy != null) { spy.Dispose(); spy = null; }
-        RunOnDevice(hidpp => { try { hidpp.Call(hidpp.FeatureIndex(0x8110), 2); } catch (HidppError) { } });
+        RunOnDevice(hidpp => { try { MouseProtocol.StopButtonSpy(hidpp); } catch (HidppError) { } });
     }
 
     internal void Pressed(int bits)
@@ -827,13 +794,55 @@ class MousePage : DevicePage
         if (showingButtons) StartSpy();
     }
 
+    // The logo's control goes back to the mouse a second after the light was set last (HidppMouse.SetLight), or when the screen
+    // is left or closed. Queued after any send, so it comes after the light; ReleaseLight does nothing when control isn't held.
+    void ReleaseSoon(MouseProtocol.State deviceState)
+    {
+        if (deviceState.LedLogo < 0) return;
+        ledRelease.Stop();
+        ledRelease.Start();
+    }
+
+    void ReleaseLogo()
+    {
+        if (state == null || state.LedLogo < 0) return;
+        RunOnDevice(hidpp => mouse.ReleaseLight(hidpp), null, message => { });
+    }
+
     public override void Hidden()
     {
+        ledRelease.Stop();
+        ReleaseLogo();
         StopSpy();
         base.Hidden();
     }
 
     string InvertKey { get { return "wheel.invert." + found.SettingsKey; } }
+
+    void ShowPowerOn(int setting, int row, Toggle toggle)
+    {
+        bool has = state != null && powerOn != null && powerOn.ContainsKey(setting);
+        layout.ShowRow(lighting, row, has);
+        toggle.Checked = has && powerOn[setting];
+    }
+
+    // Written to the mouse at once: it isn't part of a profile, so Save to mouse has nothing to do with it.
+    void SetPowerOn(int setting, bool on)
+    {
+        bool was;
+        if (loading || powerOn == null || !powerOn.TryGetValue(setting, out was) || was == on) return;
+        string name = setting == StartupEffect.Effect ? "Startup effect" : "Demo at startup";
+        LogUserAction(name + (on ? " on" : " off"));
+        RunOnDevice(hidpp => StartupEffect.Set(hidpp, found, setting, on), () =>
+        {
+            powerOn[setting] = on;
+            RefreshControls();
+        }, message =>
+        {
+            ShowStatus("The mouse didn't take " + name + ": " + message, true);
+            RefreshControls();
+        });
+    }
 
     void SetInvert(bool on)
     {
@@ -861,6 +870,9 @@ class MousePage : DevicePage
         if (disposing)
         {
             watch.Dispose();
+            ledRelease.Stop();
+            ledRelease.Dispose();
+            ReleaseLogo();
             pressedTimer.Dispose();
             if (spy != null) spy.Dispose();
         }
@@ -871,7 +883,7 @@ class MousePage : DevicePage
     public void Heard(byte feature, int fn)
     {
         if (state == null) return;
-        if (found.LightIsLiveOnly && fn == 0 && feature != state.ProfilesFeature) { Reconnected(feature); return; }
+        if (LiveOnly && fn == 0 && feature != state.ProfilesFeature) { Reconnected(feature); return; }
         if (state.ProfilesFeature == 0 || feature != state.ProfilesFeature) return;
         if (fn == 0) { Load(); return; }
         if (fn != 1) return;
@@ -896,14 +908,26 @@ class MousePage : DevicePage
             try { if (hidpp.FeatureIndex(0x1D4B) != feature) return; }
             catch (NotSupportedException) { return; }
             Log.Add(DeviceLabel, "found", "woke up (wireless status event)");
-            if (kept != null && deviceState.Zones.Count > 0) mouse.SetLight(hidpp, deviceState, kept);
+            if (kept != null && deviceState.HasLight) mouse.SetLight(hidpp, deviceState, kept);
         }, null, message => { });
     }
 
     string LightKey { get { return "lighting." + found.SettingsKey; } }
 
     // A G305 loses its live light when switched off, and a scan remakes its screen: the new one reads the mouse to send it again.
-    protected override bool SendsAgain { get { return base.SendsAgain || (found.LightIsLiveOnly && KeptLight() != null); } }
+    protected override bool SendsAgain { get { return base.SendsAgain || (LiveOnly && KeptLight() != null); } }
+
+    // A light G-Lite keeps and sends again, the mouse keeping none in its profile: the G305's (0x8070) and a 0x1300 logo's, like the
+    // original G502's, which is known before the mouse is read.
+    // And a mouse whose lights are 0x8071 (MouseProtocol.SetRgbLight): known from its features before it's read.
+    bool LiveOnly
+    {
+        get
+        {
+            return found.LightIsLiveOnly || found.IsOriginalG502 || (found.Has(0x8071) && !found.Has(0x8070))
+                || (state != null && (state.LedLogo >= 0 || state.Clusters.Count > 0));
+        }
+    }
 
     MouseLight KeptLight()
     {
@@ -920,10 +944,18 @@ class MousePage : DevicePage
         if (!light.Same(KeptLight())) Settings.Set(LightKey, light.ToText());
         if (stored == null) return;
         stored.Light = light.Clone();
-        if (current.Dpi == stored.Dpi && current.Stage == stored.Stage && current.Rate == stored.Rate
-            && Bindings.Same(current.Buttons, stored.Buttons))
-            dirty = false;
+        if (SavedButLight) dirty = false;
         RefreshControls();
+    }
+
+    // Everything but the light is as saved: on a mouse whose light is live only, there's nothing to save.
+    bool SavedButLight
+    {
+        get
+        {
+            return stored != null && current.Dpi == stored.Dpi && current.Stage == stored.Stage && current.Rate == stored.Rate
+                && Bindings.Same(current.Buttons, stored.Buttons);
+        }
     }
 
     void SendRate(int hz)
@@ -931,15 +963,42 @@ class MousePage : DevicePage
         RunOnDevice(hidpp => mouse.SetRate(hidpp, hz), () => Load());
     }
 
+    protected override void HostSoftwareStopped()
+    {
+        if (hostSoftware == null && (state == null || !state.Host)) return;
+        hostSoftware = null;
+        Load();
+    }
+
     public override void Load()
     {
         debounce.Stop();
         ShowStatus("Reading the mouse…");
         MouseProtocol.State read = null;
+        List<LogitechSoftware> software = null;
         int startedAt = sequence;
-        RunOnDevice(hidpp => read = mouse.Read(hidpp), () =>
+        bool switched = false;
+        Dictionary<int, bool> powerOnRead = null;
+        RunOnDevice(hidpp =>
+        {
+            read = mouse.Read(hidpp);
+            try { powerOnRead = StartupEffect.Read(hidpp, found); }
+            catch (HidppError) { }
+            catch (NotSupportedException) { }
+            catch (TimeoutException) { }
+            if (!read.Host) return;
+            switched = LeaveHostMode(hidpp, out software);
+            if (switched) read = mouse.Read(hidpp);
+        }, () =>
         {
             state = read;
+            powerOn = powerOnRead;
+            hostSoftware = software != null && software.Count > 0 ? software : null;
+            if (hostSoftware != null) Log.Add(DeviceLabel, "found", "in host mode, run by " + Names(hostSoftware));
+            if (switched && !read.Host && Note == null) Note = BackOnboard;
+            // Edits a save left unwritten stay while the mouse is off its profiles, and once back on the profile they were for.
+            bool keepEdits = editsSector >= 0 && (read.Host || read.Sector == editsSector);
+            if (!read.Host) editsSector = -1;
             fix = read.ProfileOk ? null : Backups.List(BackupId).FirstOrDefault(entry => Usable(entry) != null);
             int start = read.Stage >= 0 ? read.Stage
                 : read.Profile != null && read.Stages.Length > 0 ? Math.Min(mouse.DefaultStage(read.Profile), read.Stages.Length - 1)
@@ -949,7 +1008,7 @@ class MousePage : DevicePage
                 Dpi = read.Dpi, Rate = read.Rate, Light = read.Light, Stage = start,
                 Buttons = Bindings.Copy(read.Buttons)
             };
-            if (startedAt == sequence)
+            if (startedAt == sequence && !keepEdits)
             {
                 current.Dpi = read.Dpi;
                 current.Rate = read.Rate;
@@ -958,7 +1017,7 @@ class MousePage : DevicePage
                 buttonRows.Recording = -1;
                 if (!lightSet || current.Light == null) current.Light = read.Light == null ? null : read.Light.Clone();
                 if (!lightSet) dirty = false;
-                var kept = found.LightIsLiveOnly && read.Zones.Count > 0 ? KeptLight() : null;
+                var kept = LiveOnly && read.HasLight ? KeptLight() : null;
                 if (kept != null)
                 {
                     current.Light = kept;
@@ -969,7 +1028,7 @@ class MousePage : DevicePage
                     Dpi = read.Dpi, Stage = start,
                     Light = lightSet && current.Light != null ? current.Light.Clone() : read.Light
                 };
-                if (kept != null) Send();
+                if (kept != null) Send(true);
             }
             RefreshControls();
             Loaded();

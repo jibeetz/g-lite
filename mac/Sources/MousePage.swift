@@ -2,21 +2,32 @@ import AppKit
 
 // The mouse screen (app/MousePage.cs): lighting and sensitivity sent live, Save to mouse writes the active onboard profile after a
 // backup, and the Backups menu restores one or the factory profile. The Bindings view sets the buttons, saved with the profile; the
-// mouse's own DPI button and profile changes are followed (0x8100 events).
+// mouse's own DPI button and profile changes are followed (0x8100 events). A mouse with two or more onboard profiles shows them as
+// P1, P2… in the footer; one G HUB or LGS left in host mode goes back to its onboard profiles when the screen loads.
 final class MousePage: DevicePage {
     private let mouse: MouseDriver
     private var current = MouseSettings(), stored: MouseSettings?, sent: MouseSettings?
     private var state: MouseProtocol.State?
     private var refreshing = false, dirty = false, lightSet = false, sequence = 0
     private var note = ""
-    private var debounce: Timer?, watch: Timer?
+    private var debounce: Timer?, watch: Timer?, ledRelease: Timer?
+    // G HUB or LGS running the mouse in host mode (leaveHostMode), else nil.
+    private var hostSoftware: [String]?
+    // The profile whose edits a save found the mouse taken for (takenSinceRead), else -1.
+    private var editsSector = -1
 
     private let effects = NSSegmentedControl(labels: MouseProtocol.effects.map { $0.name }, trackingMode: .selectOne, target: nil, action: nil)
     private let color = NSColorWell()
     private let bright = Ui.slider(), speed = Ui.slider(), dpi = Ui.slider()
     private let brightValue = Ui.value(), speedValue = Ui.value(), dpiValue = Ui.value()
     private var effectRow: RowView!, colorRow: RowView!, brightRow: RowView!, speedRow: RowView!, noteRow: RowView!
-    private var stageRow: RowView!, rateRow: RowView!, invertRow: RowView!
+    private var stageRow: RowView!, rateRow: RowView!, invertRow: RowView!, ledRow: RowView!, startupRow: RowView!, demoRow: RowView!
+    // Each LED: the LED the colour row edits, by its place in the state's leds.
+    private let ledPicker = NSSegmentedControl(labels: ["–"], trackingMode: .selectOne, target: nil, action: nil)
+    private var pickedLed = 0
+    // The power-on settings the mouse has, as read (StartupEffect); nil before. Kept on the mouse, apart from Save to mouse.
+    private var powerOn: [Int: Bool]?
+    private let startupToggle = Ui.toggle(), demoToggle = Ui.toggle()
     private var lightingSection = NSView(), sensitivitySection = NSView()
     private let stages = NSSegmentedControl(labels: ["–"], trackingMode: .selectOne, target: nil, action: nil)
     private let rates = NSSegmentedControl(labels: ["–"], trackingMode: .selectOne, target: nil, action: nil)
@@ -24,6 +35,8 @@ final class MousePage: DevicePage {
     private let save = NSButton(title: "Save to mouse", target: nil, action: nil)
     private let revert = NSButton(title: "Revert", target: nil, action: nil)
     private let backups = NSButton(title: "Backups", target: nil, action: nil)
+    // The onboard profiles, like a keyboard's M1 to M3: the one picked runs on the mouse and is the one saved to.
+    private let profilePicker = NSSegmentedControl(labels: [], trackingMode: .selectOne, target: nil, action: nil)
 
     // The Bindings view (app/MousePage.cs and app/Buttons.cs, ButtonRows): a row per button with what it does, Keystroke… recording
     // the next keys, and the button spy (0x8110) lighting the row of the button pressed.
@@ -60,22 +73,30 @@ final class MousePage: DevicePage {
         save.target = self; save.action = #selector(saveClicked); save.keyEquivalent = "\r"
         revert.target = self; revert.action = #selector(revertClicked)
         backups.target = self; backups.action = #selector(showBackups)
-        stageRow = Rows.row("DPI stage", "The DPI buttons switch between these", stages)
-        rateRow = Rows.row("Report rate", "How often the mouse reports, in Hz", rates)
-        invertRow = Rows.row("Invert scrolling", "The wheel scrolls the other way", invert)
-        sensitivitySection = Rows.section("Sensitivity", [stageRow, Rows.row("DPI", "The picked stage's sensitivity", Rows.slider(dpi, dpiValue)),
-                                                          rateRow, invertRow])
-        noteRow = Rows.row("Lighting", "Not supported yet on this mouse", NSView())
-        effectRow = Rows.row("Effect", "What the lighting does", effects)
-        colorRow = Rows.row("Color", "The effect's color", color)
-        brightRow = Rows.row("Brightness", "How bright the light is", Rows.slider(bright, brightValue))
-        speedRow = Rows.row("Speed", "How fast the effect moves", Rows.slider(speed, speedValue))
-        lightingSection = Rows.section("Lighting", [noteRow, effectRow, colorRow, brightRow, speedRow])
+        profilePicker.target = self; profilePicker.action = #selector(profilePicked)
+        profilePicker.isHidden = true
+        stageRow = Rows.row("DPI stage", "Switched by the DPI buttons", stages)
+        rateRow = Rows.row("Report rate", "In Hz", rates)
+        invertRow = Rows.row("Invert scrolling", "", invert)
+        sensitivitySection = Rows.section("Sensitivity", [stageRow, Rows.row("DPI", "", Rows.slider(dpi, dpiValue)), rateRow, invertRow])
+        noteRow = Rows.row("Lighting", "G-Lite can't set this mouse's lighting yet.", NSView())
+        effectRow = Rows.row("Effect", "", effects)
+        ledPicker.target = self; ledPicker.action = #selector(ledPicked)
+        ledRow = Rows.row("LED", "The one the colour sets", ledPicker)
+        colorRow = Rows.row("Color", "", color)
+        brightRow = Rows.row("Brightness", "", Rows.slider(bright, brightValue))
+        speedRow = Rows.row("Speed", "", Rows.slider(speed, speedValue))
+        for toggle in [startupToggle, demoToggle] { toggle.target = self; toggle.action = #selector(powerOnChanged) }
+        startupRow = Rows.row("Startup effect", "Plays when the mouse powers on; kept on the mouse", startupToggle)
+        demoRow = Rows.row("Demo at startup", "Plays from power-on until an effect is set; kept on the mouse", demoToggle)
+        lightingSection = Rows.section("Lighting", [noteRow, effectRow, ledRow, colorRow, brightRow, speedRow, startupRow, demoRow])
         let upper = device.name.uppercased()
         // Whole words: PRO, not the G102 Prodigy.
         picture.pro = upper.range(of: "\\bPRO\\b", options: .regularExpression) != nil
         picture.dex = upper.range(of: "\\bDEX\\b", options: .regularExpression) != nil
         picture.g502 = upper.contains("G502")
+        picture.g305 = !picture.g502 && (upper.contains("G305") || upper.contains("G304"))
+        picture.g203 = !picture.g502 && !picture.g305 && (upper.contains("G203") || upper.contains("G102"))
         viewPick.target = self; viewPick.action = #selector(viewPicked)
         viewPick.selectedSegment = 0
         buttonRows.assigned = { [weak self] row, binding in self?.assign(row, binding) }
@@ -83,7 +104,7 @@ final class MousePage: DevicePage {
         bindingsSection.isHidden = true
         // Sensitivity first: DPI is what's changed most, and some mice have no lighting.
         view = Rows.page(header: header, sticky: picture, sections: [sensitivitySection, lightingSection, bindingsSection], status: status,
-                         buttons: [backups, revert, save])
+                         buttons: [backups, profilePicker, revert, save])
         header.show(device)
         // The mouse forgets inverted scrolling when it turns off, so it's checked every 5 s while kept on.
         watch = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.keepInverted() }
@@ -91,12 +112,43 @@ final class MousePage: DevicePage {
         load()
     }
 
-    deinit { watch?.invalidate() }
+    deinit { watch?.invalidate(); ledRelease?.invalidate() }
 
     override func viewWillDisappear() {
         super.viewWillDisappear()
         stopSpy()
         buttonRows.stopRecording()
+        ledRelease?.invalidate(); ledRelease = nil
+        releaseLogo()
+    }
+
+    override func giveBack() {
+        ledRelease?.invalidate(); ledRelease = nil
+        guard let state = state, state.ledLogo >= 0 else { return }
+        queue.sync { if let hidpp = try? self.connection() { try? self.mouse.releaseLight(hidpp) } }
+    }
+
+    // The logo's control (0x1300) goes back to the mouse a second after the light was set last (HidppMouse.setLight), or when the
+    // screen is left: held, the DPI lights don't show the DPI. Queued after any send, so it comes after the light.
+    private func releaseSoon(_ state: MouseProtocol.State) {
+        guard state.ledLogo >= 0 else { return }
+        ledRelease?.invalidate()
+        ledRelease = Timer.scheduledTimer(withTimeInterval: 1, repeats: false) { [weak self] _ in
+            self?.ledRelease = nil
+            self?.releaseLogo()
+        }
+    }
+
+    private func releaseLogo() {
+        guard let state = state, state.ledLogo >= 0 else { return }
+        queue.async { if let hidpp = try? self.connection() { try? self.mouse.releaseLight(hidpp) } }
+    }
+
+    // A light G-Lite keeps and sends again, the mouse keeping none in its profile: the G305's (0x8070) and a 0x1300 logo's, like the
+    // original G502's, which is known before the mouse is read; and a mouse whose lights are 0x8071, known from its features.
+    private var liveOnly: Bool {
+        device.lightIsLiveOnly || device.isOriginalG502 || (device.has(0x8071) && !device.has(0x8070))
+            || (state.map { $0.ledLogo >= 0 || !$0.clusters.isEmpty } ?? false)
     }
 
     override func viewWillAppear() {
@@ -112,7 +164,7 @@ final class MousePage: DevicePage {
     override func heard(_ report: [UInt8]) {
         guard let state = state, report.count >= 4 else { return }
         let feature = report[2], fn = Int(report[3] >> 4)
-        if device.lightIsLiveOnly && fn == 0 && feature != state.profilesFeature { reconnected(feature); return }
+        if liveOnly && fn == 0 && feature != state.profilesFeature { reconnected(feature); return }
         guard state.profilesFeature != 0, feature == state.profilesFeature else { return }
         if fn == 0 { load(); return }
         if fn != 1 { return }
@@ -133,7 +185,7 @@ final class MousePage: DevicePage {
 
     // The index is looked up only now, so the mouse's read sends nothing more.
     private func reconnected(_ feature: UInt8) {
-        guard let kept = keptLight(), let state = state, !state.zones.isEmpty else { return }
+        guard let kept = keptLight(), let state = state, state.hasLight else { return }
         queue.async {
             guard let hidpp = try? self.connection(), (try? hidpp.featureIndex(0x1D4B)) == feature else { return }
             if let label = hidpp.deviceLabel { Log.add(label, "found", "woke up (wireless status event)") }
@@ -235,14 +287,50 @@ final class MousePage: DevicePage {
         let effect = shownEffects[effects.selectedSegment]
         var edited = light
         edited.effect = effect.id
+        if effect.id == MouseProtocol.eachLed, let state = state, edited.leds?.count != state.leds.count {
+            edited.leds = Array(repeating: edited.color, count: state.leds.count)
+        }
         if effect.speed && (edited.period < effect.minPeriod || edited.period > effect.maxPeriod) { edited.period = effect.defaultPeriod }
         light = edited
         changed(now: true)
     }
-    @objc private func colorPicked() { light.color = color.color.rgb; changed(now: false) }
+    @objc private func colorPicked() {
+        if eachLed(light) { light.leds![pickedLed] = color.color.rgb } else { light.color = color.color.rgb }
+        changed(now: false)
+    }
+    @objc private func ledPicked() { pickedLed = max(0, ledPicker.selectedSegment); refresh() }
+
+    // The light gives each LED its own colour, and pickedLed is one of them.
+    private func eachLed(_ light: MouseLight) -> Bool {
+        light.effect == MouseProtocol.eachLed && pickedLed < (light.leds?.count ?? 0)
+    }
+
+    // The G203 LIGHTSYNC's three, from left to right (g203-led); other counts by number.
+    private static func ledNames(_ count: Int) -> [String] { count == 3 ? ["Left", "Middle", "Right"] : (1...max(1, count)).map { "\($0)" } }
+
+    // Written to the mouse at once: it isn't part of a profile, so Save to mouse has nothing to do with it.
+    @objc private func powerOnChanged(_ sender: NSSwitch) {
+        let setting = sender == startupToggle ? StartupEffect.effect : StartupEffect.demo
+        let on = sender.state == .on
+        guard let was = powerOn?[setting], was != on else { return }
+        let name = setting == StartupEffect.effect ? "Startup effect" : "Demo at startup"
+        logAction(name + (on ? " on" : " off"))
+        let device = self.device
+        queue.async {
+            do {
+                try StartupEffect.set(try self.connection(), device, setting, on)
+                DispatchQueue.main.async { self.powerOn?[setting] = on; self.refresh() }
+            } catch {
+                DispatchQueue.main.async {
+                    self.status.show("The mouse didn't take \(name): \(error)", error: true)
+                    self.refresh()
+                }
+            }
+        }
+    }
     @objc private func brightMoved() { light.bright = max(1, bright.integerValue); changed(now: false) }
     @objc private func speedMoved() {
-        guard let effect = MouseProtocol.effect(light.effect), effect.speed else { return }
+        guard let effect = shownEffects.first(where: { $0.id == light.effect }), effect.speed else { return }
         light.period = effect.maxPeriod - Int((Double(effect.maxPeriod - effect.minPeriod) * speed.doubleValue / 100).rounded())
         changed(now: false)
     }
@@ -275,7 +363,9 @@ final class MousePage: DevicePage {
 
     private func changed(now: Bool) {
         if refreshing || state == nil || state!.readOnly { return }
-        dirty = true
+        // A live-only light changed alone would turn Save on and the status to not saved until it's kept: they flickered while a slider
+        // moved.
+        if !liveOnly || !savedButLight { dirty = true }
         sequence += 1
         edited()
         refresh()
@@ -326,15 +416,17 @@ final class MousePage: DevicePage {
 
     // ---- device ----
 
-    private func send() {
+    // again: the kept light sent when the screen loads, which leaves the status as load put it (Saved to the mouse, after a save).
+    private func send(again: Bool = false) {
         guard let state = state else { return }
-        let want = current, before = sent, liveOnly = device.lightIsLiveOnly
+        let want = current, before = sent, liveOnly = self.liveOnly
         sequence += 1
         let startedAt = sequence
+        releaseSoon(state)
         run({ hidpp in
             if startedAt != self.sequence { return }
             try self.mouse.sendDpi(hidpp, state, want, before)
-            if let light = want.light, !state.zones.isEmpty, before?.light != light {
+            if let light = want.light, state.hasLight, before?.light != light {
                 try self.mouse.setLight(hidpp, state, light)
                 self.lightSet = !liveOnly && light != state.light
             }
@@ -342,7 +434,7 @@ final class MousePage: DevicePage {
         }, done: {
             if startedAt != self.sequence { return }
             if liveOnly, let light = want.light { self.keep(light) }
-            self.showStatus()
+            if !again { self.showStatus() }
         })
     }
 
@@ -356,8 +448,58 @@ final class MousePage: DevicePage {
         if light != keptLight() { Settings.set(lightKey, light.toText()) }
         guard stored != nil else { return }
         stored!.light = light
-        if current.dpi == stored!.dpi && current.stage == stored!.stage && current.rate == stored!.rate { dirty = false }
+        if savedButLight { dirty = false }
         refresh()
+    }
+
+    // Everything but the light is as saved: on a mouse whose light is live only, there's nothing to save.
+    private var savedButLight: Bool {
+        guard let stored = stored else { return false }
+        return current.dpi == stored.dpi && current.stage == stored.stage && current.rate == stored.rate && current.buttons == stored.buttons
+    }
+
+    private static let notWritten = "Nothing changed on the mouse: it left its onboard profiles since it was read."
+
+    // G HUB takes the mouse off its onboard profiles when it starts, which this screen only sees when it reads the mouse. Written then,
+    // the profile would race G HUB's own writes, and the mouse refuses to load it (fn 3 error 02, a G Pro Wireless, 2026-11-29).
+    private func takenSinceRead(_ hidpp: Hidpp, _ state: MouseProtocol.State) throws -> Bool {
+        if state.profilesFeature == 0 { return false }
+        if try hidpp.call(state.profilesFeature, 2)[0] == 1 { return false }
+        Log.add(device.shortName, "found", "the mouse left its onboard profiles: nothing changed on it")
+        return true
+    }
+
+    @objc private func profilePicked() {
+        guard let state = state, profilePicker.selectedSegment >= 0, profilePicker.selectedSegment < state.profiles.count else { return }
+        switchProfile(state.profiles[profilePicker.selectedSegment])
+    }
+
+    // Unsaved changes are dropped, as on a keyboard's M keys: the screen shows the picked profile as saved. A failed switch reads the
+    // mouse again, with what went wrong.
+    private func switchProfile(_ sector: Int) {
+        guard let state = state, sector != state.sector else { return }
+        logAction("Switch to P\(sector)")
+        debounce?.invalidate(); debounce = nil
+        sequence += 1
+        dropPreset()
+        lightSet = false
+        dirty = false
+        buttonRows.stopRecording()
+        save.isEnabled = false
+        status.show("Switching to P\(sector)…")
+        queue.async {
+            var outcome = ""
+            do {
+                let hidpp = try self.connection()
+                // Turning a profile on writes the directory.
+                if try self.takenSinceRead(hidpp, state) { outcome = MousePage.notWritten }
+                else { try MouseProtocol.runProfile(hidpp, state, sector) }
+            } catch { outcome = "\(error)" }
+            DispatchQueue.main.async {
+                if !outcome.isEmpty { self.note = outcome }
+                self.load()
+            }
+        }
     }
 
     private func keptLight() -> MouseLight? { MouseLight.fromText(Settings.get(lightKey)) }
@@ -365,18 +507,22 @@ final class MousePage: DevicePage {
     @objc private func saveClicked() {
         guard let state = state else { return }
         var want = current
-        if device.lightIsLiveOnly { want.light = nil }
+        if liveOnly { want.light = nil }
         debounce?.invalidate(); debounce = nil
         save.isEnabled = false
         status.show("Saving to the mouse…")
         logAction("Save to mouse")
+        var taken = false
         run({ hidpp in
+            taken = try self.takenSinceRead(hidpp, state)
+            if taken { return }
             if state.fresh { try self.mouse.setup(hidpp, state, want); return }
             let now = try self.mouse.readProfile(hidpp, state)
             if !MousePage.intact(state, now) { throw GLiteError.refused("The profile on the mouse is damaged, not touching it") }
             try Backups.save(self.backupId, data: [state.key: now], who: self.device.shortName)
             try self.mouse.save(hidpp, state, now, want)
         }, done: {
+            if taken { self.editsSector = state.sector; self.note = MousePage.notWritten; self.load(); return }
             self.lightSet = false
             self.note = "Saved to the mouse"
             self.load()
@@ -390,13 +536,16 @@ final class MousePage: DevicePage {
         save.isEnabled = false
         status.show("Restoring \(what)…")
         logAction("Restore \(what)")
+        var taken = false
         run({ hidpp in
+            taken = try self.takenSinceRead(hidpp, state)
+            if taken { return }
             let now = try self.mouse.readProfile(hidpp, state)
             try Backups.save(self.backupId, data: [state.key: now], who: self.device.shortName)
             try self.mouse.restore(hidpp, state, now, data)
         }, done: {
             self.lightSet = false
-            self.note = "Restored \(what)"
+            self.note = taken ? MousePage.notWritten : "Restored \(what)"
             self.load()
         })
     }
@@ -413,10 +562,24 @@ final class MousePage: DevicePage {
         state.saveOnly ? data.count == state.sectorSize : MouseProtocol.valid(data)
     }
 
+    // With the profiles in the footer, the menu names the one it restores and each backup's: a backup restores only the profile it
+    // was taken from, running.
+    private var namesProfiles: Bool { (state?.profiles.count ?? 0) > 1 }
+    private var factoryName: String { "the factory profile" + (namesProfiles ? " to P\(state!.sector)" : "") }
+
+    private func describe(_ entry: Backups.Entry) -> String {
+        guard let state = state else { return "another profile" }
+        if let data = entry.data[state.key] ?? nil { return (namesProfiles ? "P\(state.sector), " : "") + mouse.describe(data) }
+        for sector in namesProfiles ? state.profiles : [] {
+            if let data = entry.data[String(format: "%04X", sector)] ?? nil { return "P\(sector), " + mouse.describe(data) }
+        }
+        return "another profile"
+    }
+
     @objc private func showBackups() {
         let menu = NSMenu()
         if let state = state, state.writable && !state.fresh && mouse.hasFactory {
-            menu.addItem(withTitle: "Restore the factory profile", action: #selector(restoreFactory), keyEquivalent: "").target = self
+            menu.addItem(withTitle: "Restore " + factoryName, action: #selector(restoreFactory), keyEquivalent: "").target = self
             menu.addItem(.separator())
         }
         let entries = Backups.list(backupId)
@@ -427,8 +590,7 @@ final class MousePage: DevicePage {
         format.dateStyle = .medium
         format.timeStyle = .short
         for (index, entry) in entries.enumerated() {
-            let data = state.flatMap { entry.data[$0.key] ?? nil }
-            let item = NSMenuItem(title: format.string(from: entry.when) + ": " + (data.map(mouse.describe) ?? "another profile")
+            let item = NSMenuItem(title: format.string(from: entry.when) + ": " + describe(entry)
                                   + (entry.first ? " (the first)" : ""),
                                   action: usable(entry) != nil ? #selector(restoreBackup) : nil, keyEquivalent: "")
             item.tag = index
@@ -440,7 +602,10 @@ final class MousePage: DevicePage {
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: backups.bounds.height + 4), in: backups)
     }
 
-    @objc private func restoreFactory() { confirm("Restore the factory profile?") { self.restore(nil, "the factory profile") } }
+    @objc private func restoreFactory() {
+        let what = factoryName
+        confirm("Restore \(what)?") { self.restore(nil, what) }
+    }
 
     @objc private func restoreBackup(_ sender: NSMenuItem) {
         let entries = Backups.list(backupId)
@@ -469,21 +634,39 @@ final class MousePage: DevicePage {
         debounce?.invalidate(); debounce = nil
         status.show("Reading the mouse…")
         var read: MouseProtocol.State?
+        var host: (switched: Bool, running: [String])?
+        var powerOnRead: [Int: Bool]?
         let startedAt = sequence
-        run({ read = try self.mouse.read($0) }, done: {
+        run({ hidpp in
+            let first = try self.mouse.read(hidpp)
+            read = first
+            powerOnRead = try? StartupEffect.read(hidpp, self.device)
+            guard first.host else { return }
+            host = self.leaveHostMode(hidpp)
+            if host!.switched { read = try self.mouse.read(hidpp) }
+        }, done: {
             guard let read = read else { return }
             self.state = read
+            self.powerOn = powerOnRead
+            self.hostSoftware = host?.running.isEmpty == false ? host!.running : nil
+            if let running = self.hostSoftware {
+                Log.add(self.device.shortName, "found", "in host mode, run by " + running.joined(separator: " and "))
+            }
+            if host?.switched == true && !read.host && self.note.isEmpty { self.note = DevicePage.backOnboard }
+            // Edits a save left unwritten stay while the mouse is off its profiles, and once back on the profile they were for.
+            let keepEdits = self.editsSector >= 0 && (read.host || read.sector == self.editsSector)
+            if !read.host { self.editsSector = -1 }
             let start = read.stage >= 0 ? read.stage
                 : read.profile != nil && !read.stages.isEmpty ? min(self.mouse.defaultStage(read.profile!), read.stages.count - 1) : -1
             var stored = MouseSettings(dpi: read.dpi, rate: read.rate, stage: start, light: read.light, buttons: read.buttons)
-            if startedAt == self.sequence {
+            if startedAt == self.sequence && !keepEdits {
                 self.current.dpi = read.dpi
                 self.current.rate = read.rate
                 self.current.stage = start
                 self.current.buttons = read.buttons
                 if !self.lightSet || self.current.light == nil { self.current.light = read.light }
                 if !self.lightSet { self.dirty = false }
-                let kept = self.device.lightIsLiveOnly && !read.zones.isEmpty ? self.keptLight() : nil
+                let kept = self.liveOnly && read.hasLight ? self.keptLight() : nil
                 if let kept = kept { self.current.light = kept; stored.light = kept }
                 self.sent = MouseSettings(dpi: read.dpi, stage: start, light: self.lightSet ? self.current.light : read.light)
                 if kept != nil { self.sent!.light = nil }
@@ -492,7 +675,7 @@ final class MousePage: DevicePage {
             self.refresh()
             self.showStatus()
             if self.note != "" { self.status.show(self.note); self.note = "" }
-            if self.sent?.light == nil && self.current.light != nil && self.device.lightIsLiveOnly { self.send() }
+            if self.sent?.light == nil && self.current.light != nil && self.liveOnly { self.send(again: true) }
             self.loaded()
         })
     }
@@ -501,6 +684,8 @@ final class MousePage: DevicePage {
 
     private func showStatus() {
         guard let state = state else { status.show(""); return }
+        if let running = hostSoftware { status.show(DevicePage.hostModeText(running, "mouse"), error: true); return }
+        if state.host { status.show(DevicePage.stillHost, error: true); return }
         if !state.profileOk {
             status.show("The profile saved on the mouse is damaged. Restore a backup or the factory profile from Backups.", error: true)
             return
@@ -524,8 +709,8 @@ final class MousePage: DevicePage {
             status.show(text.prefix(1).uppercased() + text.dropFirst() + (waiting.count == 1 && !buttons ? " changes" : " change") + " when saved to the mouse")
             return
         }
-        // Only formats 2 and 3 get their LED records written; on formats 4 to 8 a light set stays live.
-        let liveLight = state.savable && !state.flash && !state.saveOnly && !state.zones.isEmpty && !MouseProtocol.State.knownFormat(state.format)
+        // Only formats 2 and 3 get their LED records written; on formats 1 and 4 to 8 a light set stays live.
+        let liveLight = state.savable && !state.flash && !state.saveOnly && state.hasLight && !MouseProtocol.State.knownFormat(state.format)
             && stored != nil && current.light != nil && current.light != stored!.light
         status.show(!dirty ? "Matches the mouse"
                     : liveLight ? "Lighting applied to the mouse; Save to mouse doesn't keep it on this mouse"
@@ -537,25 +722,42 @@ final class MousePage: DevicePage {
         defer { refreshing = false }
         syncButtons()
         let ready = state != nil
-        let info = current.light.flatMap { MouseProtocol.effect($0.effect) }
-        let lit = ready && !state!.zones.isEmpty, known = lit && info != nil, live = ready && !state!.readOnly
+        let info = current.light.flatMap { light in shownEffects.first { $0.id == light.effect } }
+        let lit = ready && state!.hasLight, known = lit && info != nil, live = ready && !state!.readOnly
         // The G300 (saveOnly) has no brightness: each colour is on or off.
         let hasColor = known && info!.color, hasSpeed = known && info!.speed, hasBrightness = known && light.effect != 0 && !state!.saveOnly
         let unsupported = ready && !lit && device.has(0x8071)
-        lightingSection.isHidden = showingButtons || ready && !lit && !unsupported
+        let hasPowerOn = !(powerOn?.isEmpty ?? true)
+        lightingSection.isHidden = showingButtons || ready && !lit && !unsupported && !hasPowerOn
         noteRow.isHidden = !unsupported
-        for row in [effectRow, colorRow, speedRow] as [RowView] { row.isHidden = ready && !lit }
+        for row in [effectRow, speedRow] as [RowView] { row.isHidden = ready && !lit }
+        colorRow.isHidden = ready && (!lit || !shownEffects.contains { $0.color })
         // The G300 (saveOnly) has no brightness at all.
         brightRow.isHidden = ready && (!lit || state!.saveOnly)
-        effectRow.hint.stringValue = device.lightIsLiveOnly ? "Live only: not saved to the mouse"
-            : lit && current.light == nil ? "As saved on the mouse" : "What the lighting does"
+        for (row, setting, toggle) in [(startupRow!, StartupEffect.effect, startupToggle), (demoRow!, StartupEffect.demo, demoToggle)] {
+            row.isHidden = !ready || powerOn?[setting] == nil
+            toggle.state = powerOn?[setting] == true ? .on : .off
+        }
+        let ledCount = state?.leds.count ?? 0
+        ledRow.isHidden = !(ready && ledCount > 0 && current.light?.effect == MouseProtocol.eachLed)
+        if ledCount > 0 {
+            let names = MousePage.ledNames(ledCount)
+            if pickedLed >= names.count { pickedLed = 0 }
+            ledPicker.segmentCount = names.count
+            for (index, name) in names.enumerated() { ledPicker.setLabel(name, forSegment: index); ledPicker.setWidth(0, forSegment: index) }
+            ledPicker.selectedSegment = pickedLed
+            ledPicker.isEnabled = live
+        }
+        // The light as saved on the mouse when there's no record of it shows no effect, so the row says why.
+        effectRow.hint.stringValue = liveOnly ? "Live only: not saved to the mouse"
+            : lit && current.light == nil ? "As saved on the mouse" : ""
         effects.segmentCount = shownEffects.count
         for (index, info) in shownEffects.enumerated() { effects.setLabel(info.name, forSegment: index); effects.setWidth(0, forSegment: index) }
         effects.isEnabled = lit && live
         effects.selectedSegment = known ? shownEffects.firstIndex { $0.id == light.effect } ?? -1 : -1
         colorRow.enable(hasColor)
         color.isEnabled = hasColor && live
-        color.color = NSColor(rgb: light.color)
+        color.color = NSColor(rgb: eachLed(light) ? light.leds![pickedLed] : light.color)
         brightRow.enable(hasBrightness)
         bright.isEnabled = hasBrightness && live
         bright.integerValue = hasBrightness ? light.bright : 0
@@ -589,8 +791,8 @@ final class MousePage: DevicePage {
         rates.isEnabled = rateOn
         rateRow.isHidden = ready && state!.rates.isEmpty
         rateRow.enable(rateOn)
-        rateRow.hint.stringValue = ready && state!.onboard && state!.savable ? "In Hz, applies when you save"
-            : ready && state!.onboard && !state!.readOnly ? "In Hz, set by the saved profile" : "How often the mouse reports, in Hz"
+        rateRow.hint.stringValue = ready && state!.onboard && state!.savable ? "In Hz, on save"
+            : ready && state!.onboard && !state!.readOnly ? "In Hz, from the profile" : "In Hz"
         invertRow.isHidden = !(ready && state!.canInvert)
         invert.state = ready && state!.inverted ? .on : .off
         let keepable = current.buttons == nil || Bindings.hasLeft(current.buttons, state?.buttonCount ?? 0)
@@ -598,6 +800,13 @@ final class MousePage: DevicePage {
         save.isEnabled = ready && state!.savable && dirty && keepable
         save.isHidden = ready ? !state!.writable : false
         backups.isHidden = ready && !state!.writable && !mouse.hasFactory
+        let picking = ready && live && state!.writable && state!.profiles.count > 1
+        let profileNames = picking ? state!.profiles.map { "P\($0)" } : []
+        profilePicker.segmentCount = profileNames.count
+        for (index, name) in profileNames.enumerated() { profilePicker.setLabel(name, forSegment: index); profilePicker.setWidth(0, forSegment: index) }
+        profilePicker.selectedSegment = picking ? state!.profiles.firstIndex(of: state!.sector) ?? -1 : -1
+        profilePicker.isHidden = !picking
+        save.title = picking && profilePicker.selectedSegment >= 0 ? "Save to P\(state!.sector)" : "Save to mouse"
         let stageText = stage >= 0 && ready ? "Stage \(stage + 1) of \(state!.stages.count)"
             + (current.dpi != state!.stages[stage] ? ", was \(state!.stages[stage])" : "") : ""
         let rateText = rate > 0 ? "\(rate) Hz report rate" + (ready && rate != state!.rate ? " after saving" : "") : ""

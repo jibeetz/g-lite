@@ -41,7 +41,9 @@ class LightPicture : DrawnControl
     {
         get
         {
-            float width = Width * 0.64f, height = width / 12;
+            // At most 4.1 times the picture's height, as at its design size (394 by 96): a wide window made the bar so tall that it
+            // covered the back light's zones.
+            float width = Math.Min(Width * 0.64f, Height * 4.1f), height = width / 12;
             // Centred, so the glow around it and the picked zone's mark (5 to 8 px under the bar) stay inside the picture.
             return new RectangleF((Width - width) / 2, (Height - height) / 2, width, height);
         }
@@ -114,14 +116,13 @@ class LightPage : DevicePage
     LightState current;
     volatile LightState sent;
     LightRange lumens = new LightRange { Min = 30, Max = 400, Step = 1 }, kelvins = new LightRange { Min = 2700, Max = 6500, Step = 100 };
-    bool loading, ready, colorsChosen, screening, capturing, framing, snapping, trying;
+    bool loading, ready, colorsChosen, screening, framing, snapping, trying;
     List<byte[]> groups;
     readonly FlatButton tryButton;
     readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
     int sequence, picked, selectedZone;
-    int[] shown;
+    readonly ScreenSampler sampler = new ScreenSampler();
     volatile int[] framed;
-    DateTime nextRefresh;
     ScreenSettings setup;
     readonly bool back;
     readonly Timer debounce = new Timer { Interval = 120 }, screenTimer = new Timer { Interval = 100 },
@@ -161,13 +162,13 @@ class LightPage : DevicePage
         // The picture stays above the rows, which scroll under it.
         picture = Ui.Add(this, new LightPicture(), 20, BodyTop, Rows.Width, PictureHeight);
         picture.Picked += index => { if (zonePicker.Enabled) { picked = index; RefreshControls(); } };
-        var sheet = UseBody(BodyTop + PictureHeight + 12).Sheet;
+        var sheet = UseBody(BodyTop + PictureHeight + PictureGap).Sheet;
         rows = new RowLayout(sheet);
 
         Label heading;
         var front = rows.Section("Front light", out heading);
         int y = rows.Row(front);
-        frontText = Rows.Row(front, y, "Power", "The light facing you");
+        frontText = Rows.Row(front, y, "Power", "");
         frontPower = Rows.Toggle(front, y, "Front light on");
         frontPower.Changed += () => Edit(edited => edited.FrontOn = frontPower.Checked, true);
         y = rows.Row(front);
@@ -179,7 +180,7 @@ class LightPage : DevicePage
             Edit(edited => edited.Lumen = snapped, false);
         };
         y = rows.Row(front);
-        kelvinText = Rows.Row(front, y, "Color temperature", "Warm to cool, in kelvins");
+        kelvinText = Rows.Row(front, y, "Color temperature", "In kelvins");
         kelvin = Rows.Slider(front, y, "Color temperature", out kelvinValue);
         kelvin.Step = 1;
         kelvin.Changed += (s, e) =>
@@ -191,7 +192,7 @@ class LightPage : DevicePage
         // The back light (0x8081): its rows, the Screen effect's after Effect while it runs, and Try effect on a light with 0x8071.
         backBox = rows.Section("Back light", out heading);
         y = rows.Row(backBox);
-        backText = Rows.Row(backBox, y, "Power", "The colored light at the back");
+        backText = Rows.Row(backBox, y, "Power", "");
         backPower = Rows.Toggle(backBox, y, "Back light on");
         backPower.Changed += () => Edit(edited => edited.BackOn = backPower.Checked, true);
         y = rows.Row(backBox);
@@ -209,14 +210,14 @@ class LightPage : DevicePage
         screenRow = rows.Row(backBox, ZonesHeight);
         Rows.Row(backBox, screenRow, "Zones", "");
         // The monitor takes the row's width up to Reset, down to its bottom; the light's seven areas are fixed, one per zone.
-        preview = Ui.Add(backBox, new ScreenPreview(), 130, screenRow + 14, Rows.Width - Rows.Inset - 66 - 12 - 130, 148);
+        preview = Ui.Add(backBox, new ScreenPreview { Tag = Ui.Across }, 130, screenRow + 14, Rows.Width - Rows.Inset - 66 - 12 - 130, 148);
         preview.Picked += index => { selectedZone = index; preview.Selected = index; preview.Invalidate(); };
         preview.Done += ScreenChanged;
         var resetAreas = Ui.Add(backBox, new FlatButton { Text = "Reset", AccessibleName = "Reset the screen areas" },
             Rows.Width - Rows.Inset - 66, screenRow + 132, 66, 30);
         resetAreas.Click += (s, e) => { setup.Zones = LitraProtocol.ScreenZones(); selectedZone = 0; ScreenChanged(); };
         monitorRow = rows.Row(backBox);
-        Rows.Row(backBox, monitorRow, "Monitor", "The screen the light follows");
+        Rows.Row(backBox, monitorRow, "Monitor", "");
         monitorDropdown = Rows.Dropdown(backBox, monitorRow, "Monitor");
         monitorDropdown.Picked += index =>
         {
@@ -227,11 +228,11 @@ class LightPage : DevicePage
             Snap();
         };
         boostRow = rows.Row(backBox);
-        Rows.Row(backBox, boostRow, "Color boost", "Stronger screen colors on the light");
+        Rows.Row(backBox, boostRow, "Color boost", "");
         boost = Rows.Slider(backBox, boostRow, "Color boost", out boostValue);
         boost.Changed += (s, e) => { setup.Boost = boost.Value; boostValue.Text = setup.Boost + "%"; ScreenChanged(); };
         rateRow = rows.Row(backBox);
-        Rows.Row(backBox, rateRow, "Update rate", "How often the light follows the screen");
+        Rows.Row(backBox, rateRow, "Update rate", "");
         rate = Rows.Slider(backBox, rateRow, "Update rate", out rateValue);
         rate.Max = 9;
         rate.Step = 1;
@@ -243,7 +244,7 @@ class LightPage : DevicePage
             ScreenChanged();
         };
         smoothRow = rows.Row(backBox);
-        Rows.Row(backBox, smoothRow, "Smooth changes", "Colors fade instead of jumping");
+        Rows.Row(backBox, smoothRow, "Smooth changes", "");
         smoothToggle = Rows.Toggle(backBox, smoothRow, "Smooth changes");
         smoothToggle.Changed += () => { setup.Smooth = smoothToggle.Checked; ScreenChanged(); };
         y = rows.Row(backBox);
@@ -253,7 +254,7 @@ class LightPage : DevicePage
         zonePicker.Index = 0;
         zonePicker.Picked += index => { picked = index; RefreshControls(); };
         y = rows.Row(backBox);
-        colorText = Rows.Row(backBox, y, "Color", "The picked zone's color");
+        colorText = Rows.Row(backBox, y, "Color", "");
         colors = new ColorRow(backBox, Rows.Width - Rows.Inset - ColorRow.Widest, y + (Ui.RowHeight - ColorRow.Size) / 2, true);
         colors.Picked += color => Edit(edited =>
         {
@@ -261,11 +262,11 @@ class LightPage : DevicePage
             for (int zone = 0; zone < LightState.Zones; zone++) if (picked == 0 || picked == zone + 1) edited.Colors[zone] = color;
         }, true);
         y = rows.Row(backBox);
-        levelText = Rows.Row(backBox, y, "Brightness", "How bright the back light is");
+        levelText = Rows.Row(backBox, y, "Brightness", "");
         level = Rows.Slider(backBox, y, "Back brightness", out levelValue);
         level.Changed += (s, e) => { int brightness = Math.Max(1, level.Value); Edit(edited => edited.BackLevel = brightness, false); };
         y = rows.Row(backBox);
-        speedText = Rows.Row(backBox, y, "Speed", "How fast the effect moves");
+        speedText = Rows.Row(backBox, y, "Speed", "");
         speed = Rows.Slider(backBox, y, "Speed", out speedValue);
         speed.Changed += (s, e) =>
         {
@@ -438,7 +439,7 @@ class LightPage : DevicePage
         screening = true;
         Settings.Set(Active, "1");
         Settings.Set(Saved, setup.ToText());
-        shown = null;
+        sampler.Shown = null;
         framed = null;
         LogUserAction("Screen effect on");
         screenTimer.Interval = setup.Interval;
@@ -455,7 +456,7 @@ class LightPage : DevicePage
         screenTimer.Stop();
         snapTimer.Stop();
         Settings.Remove(Active);
-        shown = null;
+        sampler.Shown = null;
         framed = null;
         colorsChosen = true;
         if (ready)
@@ -502,36 +503,16 @@ class LightPage : DevicePage
 
     void Tick()
     {
-        if (IsDisposed || !screening || !ready || capturing || framing) return;
+        if (IsDisposed || !screening || !ready || sampler.Capturing || framing) return;
         if (setup.PauseWhenLocked && (Presence.Locked || Presence.DisplayOff)) return;
-        capturing = true;
-        var monitor = ScreenCapture.Find(setup.Monitor).Bounds;
-        var zones = setup.Zones.ToList();
-        var context = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
-        ThreadPool.QueueUserWorkItem(state =>
-        {
-            int[] sampled = null;
-            try { sampled = ScreenCapture.Sample(monitor, zones); } catch (Exception) { }
-            try { context.Post(posted => { capturing = false; if (sampled != null && !IsDisposed && screening) Sampled(sampled); }, null); }
-            catch (Exception) { }
-        });
+        sampler.Capture(setup, sampled => { if (sampled != null && !IsDisposed && screening) Sampled(sampled); });
     }
 
     void Sampled(int[] sampled)
     {
-        bool fresh = shown == null || shown.Length != sampled.Length;
-        if (fresh) shown = new int[sampled.Length];
-        bool refresh = DateTime.UtcNow >= nextRefresh;
-        if (refresh) nextRefresh = DateTime.UtcNow.AddSeconds(2);
-        var last = framed;
-        bool changed = refresh || fresh || last == null || last.Length != sampled.Length;
-        for (int zone = 0; zone < sampled.Length; zone++)
-        {
-            int target = ScreenCapture.Boost(sampled[zone], setup.Boost);
-            shown[zone] = setup.Smooth && !fresh ? ScreenCapture.Blend(shown[zone], target, 0.45) : target;
-            if (!changed && ScreenCapture.Distance(shown[zone], last[zone]) > 6) changed = true;
-        }
-        if (!changed) return;
+        bool refresh;
+        if (!sampler.Mix(sampled, setup, framed, false, out refresh)) return;
+        var shown = sampler.Shown;
         var frame = Enumerable.Range(0, LightState.Zones).Select(zone => zone < shown.Length ? shown[zone] : 0).ToArray();
         framing = true;
         RunOnDevice(hidpp =>
@@ -546,27 +527,16 @@ class LightPage : DevicePage
         if (!screening || !Visible || snapping) return;
         snapping = true;
         var monitor = ScreenCapture.Find(setup.Monitor).Bounds;
-        int width = preview.Width, height = Math.Max(1, width * monitor.Height / Math.Max(1, monitor.Width));
-        var context = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
-        ThreadPool.QueueUserWorkItem(state =>
+        ScreenCapture.Shoot(monitor, preview.Width, image =>
         {
-            Bitmap image = null;
-            try { image = ScreenCapture.Shrink(monitor, width, height); } catch (Exception) { }
-            try
-            {
-                context.Post(posted =>
-                {
-                    snapping = false;
-                    if (image == null) return;
-                    if (IsDisposed) { image.Dispose(); return; }
-                    var old = preview.Image;
-                    preview.Monitor = monitor.Size;
-                    preview.Image = image;
-                    preview.Invalidate();
-                    if (old != null) old.Dispose();
-                }, null);
-            }
-            catch (Exception) { if (image != null) image.Dispose(); }
+            snapping = false;
+            if (image == null) return;
+            if (IsDisposed) { image.Dispose(); return; }
+            var old = preview.Image;
+            preview.Monitor = monitor.Size;
+            preview.Image = image;
+            preview.Invalidate();
+            if (old != null) old.Dispose();
         });
     }
 
@@ -606,8 +576,7 @@ class LightPage : DevicePage
         effectText.Enable(ready);
         bool zoned = ready && light != null && !screening && (light.Effect == LightState.Static || light.Effect == LightState.Breathe);
         bool moving = ready && light != null && !screening && light.Effect != LightState.Static;
-        effectText.Hint.Text = screening ? "The light follows the screen"
-            : moving ? "Drawn by G-Lite: it stops when you quit G-Lite" : "What the back light does";
+        effectText.Hint.Text = !screening && moving ? "Drawn by G-Lite while it runs" : "";
         effects.Index = screening ? LightState.Effects.Length : light == null ? -1 : light.Effect;
         effects.Invalidate();
         zonePicker.Index = picked;
@@ -626,7 +595,7 @@ class LightPage : DevicePage
         bool canTryNow = ready && !screening && groups != null;
         tryButton.Enabled = canTryNow;
         tryText.Enable(canTryNow);
-        tryText.Hint.Text = trying ? "Trying " + tried + ": look at the light" : "Experimental: what each one does isn't known yet";
+        tryText.Hint.Text = trying ? "Trying " + tried + ": look at the light" : "Experimental";
         Show(light == null ? null
             : light.Effect == LightState.Static ? light.Colors
             : LitraProtocol.Frame(light, clock.Elapsed.TotalMilliseconds));

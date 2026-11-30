@@ -165,6 +165,29 @@ class LogitechSoftware
 
     public static List<LogitechSoftware> ByIds(IEnumerable<string> ids) { return All.Where(item => ids.Contains(item.Id)).ToList(); }
 
+    // The software with a program running, an updater left out: it runs on its own and drives no device. Replaced in the demo and
+    // the traces, which mustn't look at or stop this PC's software.
+    public static Func<List<LogitechSoftware>> Running = () =>
+    {
+        var names = RunningProcesses().Where(name => name.IndexOf("updater", StringComparison.OrdinalIgnoreCase) < 0).ToList();
+        return All.Where(item => names.Any(item.Ours)).ToList();
+    };
+
+    // G HUB and Logitech Gaming Software, those running: they put a device with onboard profiles in host mode while they run it (G
+    // HUB's On-board memory mode off, LGS's Automatic game detection).
+    public static List<LogitechSoftware> RunningHosts() { return Running().Where(item => item.Id == "ghub" || item.Id == "lgs").ToList(); }
+
+    public static Func<List<LogitechSoftware>, string> StopHosts = software => Change(software, true);
+
+    // With a software's id once Stop worked, from Settings or a device screen, on the UI thread.
+    public static event Action<string> Stopped;
+
+    public static void ReportStopped(string id)
+    {
+        var handler = Stopped;
+        if (handler != null) handler(id);
+    }
+
     // From the screen, on a worker thread. Null, or what went wrong.
     public static string Change(List<LogitechSoftware> software, bool stop)
     {
@@ -257,7 +280,7 @@ class LogitechSoftware
 class ServicesBox : RoundedBox
 {
     public const int DesignHeight = RowHeight * Rows;
-    const int RowHeight = Ui.RowHeight, BoxWidth = 616, ButtonX = BoxWidth - 14 - 96, StatusX = ButtonX - 12 - 84, Rows = 5;
+    const int RowHeight = Ui.RowHeight, BoxWidth = 616, ButtonX = BoxWidth - global::Rows.Inset - 96, StatusX = ButtonX - 12 - 84, Rows = 5;
     readonly bool demo;
     readonly Timer timer = new Timer { Interval = 3000 };
     readonly Label[] detailLabels = new Label[Rows], stateLabels = new Label[Rows];
@@ -267,8 +290,6 @@ class ServicesBox : RoundedBox
         { SoftwareState.Running, SoftwareState.NotInstalled, SoftwareState.NotInstalled, SoftwareState.Running };
     SoftwareState[] shown;
     bool lightingOn, busy, reading;
-    // A software's id (LogitechSoftware.Id) once Stop worked, on the UI thread.
-    public event Action<string> Stopped;
     // Bumped by each Stop or Start, so a read started before it is dropped.
     int sequence;
     DateTime problemsUntil;
@@ -279,14 +300,14 @@ class ServicesBox : RoundedBox
         for (int row = 0; row < Rows; row++)
         {
             int y = RowHeight * row, picked = row;
-            Ui.Text(this, row < Rows - 1 ? LogitechSoftware.All[row].Name : "Windows Dynamic Lighting", 14, y + 12, () => Theme.Text,
-                9.75f, Ui.Semibold);
-            detailLabels[row] = Ui.Text(this, "", 14, y + 33, () => DetailColor(picked), 9f);
+            var detail = global::Rows.Title(this, y, row < Rows - 1 ? LogitechSoftware.All[row].Name : "Windows Dynamic Lighting", "").Hint;
+            Ui.Style(detail, () => detail.ForeColor = DetailColor(picked));
+            detailLabels[row] = detail;
             stateLabels[row] = Ui.Text(this, "", StatusX + 13, y, () => Theme.Text, 9f);
             stateLabels[row].Top = y + (RowHeight - stateLabels[row].Height) / 2;
             buttons[row] = Ui.Add(this,
                 new FlatButton { Text = row < Rows - 1 ? "Stop" : "Settings", Icon = row < Rows - 1 ? "shield" : null, Visible = false },
-                ButtonX, y + 16, 96, 32);
+                ButtonX, y + (RowHeight - 32) / 2, 96, 32);
             buttons[row].Click += (s, e) => Clicked(picked);
         }
         timer.Tick += (s, e) => Read();
@@ -351,7 +372,7 @@ class ServicesBox : RoundedBox
             detailLabels[row].Text = problems[row] ?? LogitechSoftware.All[row].Detail;
         }
         stateLabels[Rows - 1].Text = lighting ? "On" : "Off";
-        detailLabels[Rows - 1].Text = lighting ? "May override G-Lite's lighting" : "Windows' own control of RGB devices";
+        detailLabels[Rows - 1].Text = lighting ? "May override G-Lite's lighting" : "";
         buttons[Rows - 1].Visible = true;
         foreach (var button in buttons) { button.Enabled = !busy; button.Invalidate(); }
         for (int row = 0; row < Rows; row++) detailLabels[row].ForeColor = DetailColor(row);
@@ -377,7 +398,7 @@ class ServicesBox : RoundedBox
         {
             foreach (var row in rows) demoStates[row] = stop ? SoftwareState.Stopped : SoftwareState.Running;
             busy = false;
-            if (stop && Stopped != null) foreach (var item in software) Stopped(item.Id);
+            if (stop) foreach (var item in software) LogitechSoftware.ReportStopped(item.Id);
             Read();
             return;
         }
@@ -397,7 +418,7 @@ class ServicesBox : RoundedBox
                     foreach (var row in rows) problems[row] = problem;
                     problemsUntil = DateTime.UtcNow.AddSeconds(15);
                 }
-                else if (stop && Stopped != null) foreach (var item in software) Stopped(item.Id);
+                else if (stop) foreach (var item in software) LogitechSoftware.ReportStopped(item.Id);
                 Read();
             }));
         });
@@ -407,10 +428,8 @@ class ServicesBox : RoundedBox
     {
         base.OnPaint(e);
         var graphics = e.Graphics;
-        float scale = Width / (float)BoxWidth;
-        using (var pen = new Pen(Theme.Border, Math.Max(1, scale)))
-            for (int row = 1; row < Rows; row++)
-                graphics.DrawLine(pen, 14 * scale, row * RowHeight * scale, Width - 14 * scale, row * RowHeight * scale);
+        // Its width follows the window's, so the scale is the screen's.
+        float scale = Ui.DpiScale;
         if (shown == null) return;
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
         // Pixel edges on whole coordinates, like the text's; GDI+'s default puts the dot half a pixel lower.

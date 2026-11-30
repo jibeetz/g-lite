@@ -5,6 +5,17 @@ using System.Linq;
 
 static class MouseProtocol
 {
+    // Button spy (0x8110): fn 1 starts it, the mouse then reporting each press as event fn 0 (ButtonSpy reads them); fn 2 stops it.
+    // It only reports: the buttons keep working. Returns the feature's index, which the events carry.
+    public static byte StartButtonSpy(Hidpp hidpp)
+    {
+        byte feature = hidpp.FeatureIndex(0x8110);
+        hidpp.Call(feature, 1);
+        return feature;
+    }
+
+    public static void StopButtonSpy(Hidpp hidpp) { hidpp.Call(hidpp.FeatureIndex(0x8110), 2); }
+
     public static readonly EffectInfo[] Effects =
     {
         new EffectInfo { Id = 0x00, Name = "Off" },
@@ -18,11 +29,27 @@ static class MouseProtocol
 
     public static EffectInfo EffectById(byte id) { return Effects.FirstOrDefault(effect => effect.Id == id); }
 
+    // G-Lite's own id, not one a mouse lists: every cluster Static, then a colour for each of 0x8081's LEDs (the G203 LIGHTSYNC's three
+    // along its strip). Kept by G-Lite only, like every 0x8071 mouse light.
+    public const byte EachLed = 0xF0;
+    static readonly EffectInfo EachLedEffect = new EffectInfo { Id = EachLed, Name = "Each LED", Color = true };
+
+    // A 0x1300 logo light that only takes breathing (the original G502's, docs/G502.md), without colour: breathing with a period of 0
+    // is static (it read so as the mouse came, lit steadily), and Off is taken to be a brightness of 0.
+    public static readonly EffectInfo[] LogoEffects =
+    {
+        new EffectInfo { Id = 0x00, Name = "Off" },
+        new EffectInfo { Id = 0x01, Name = "Static" },
+        new EffectInfo { Id = 0x0A, Name = "Breathe", Speed = true, MinPeriod = 1000, MaxPeriod = 20000, DefaultPeriod = 5000 }
+    };
+
     public class State
     {
         public int Dpi, Stage = -1, Rate;
         public int[] Dpis = new int[0], Stages = new int[0], Rates = new int[0];
         public bool Onboard, ProfileOk = true, Flash, Fresh, CanInvert, Inverted, Wired;
+        // 0x8100 fn 2 answered other than 1: run from the PC, its onboard profiles ignored (DevicePage.LeaveHostMode).
+        public bool Host;
         // Shown, not changed: the G600, whose writes aren't tried yet.
         public bool ReadOnly;
         // Nothing is set live: every change waits for Save to mouse, which writes the whole profile (the G300's report).
@@ -34,6 +61,17 @@ static class MouseProtocol
         public int Sector = -1, SectorSize, Format, ButtonCount;
         // 0x8100 fn 0 byte 4; -1 until read. OMM offers no restore on a mouse that has none.
         public int FactoryProfiles = -1;
+        // The profiles' sectors in the directory's order, read only when there are two or more to pick from, and those turned off
+        // (G HUB lists five on a G Pro Wireless with only the first on, docs/reports/gprowireless-4079.txt). One that's off is shown
+        // like the others and turned on when it's picked (RunProfile).
+        public int[] Profiles = new int[0], OffProfiles = new int[0];
+        // A mouse without 0x8070 whose 0x1300 has a logo LED that breathes: its index, or -1.
+        public int LedLogo = -1;
+        // A mouse whose lights are 0x8071 (the G203 LIGHTSYNC, the G502 X PLUS): each cluster's effect ids, by effect index; and
+        // 0x8081's LED ids, which take a colour each (Each LED).
+        public List<byte[]> Clusters = new List<byte[]>();
+        public int[] Leds = new int[0];
+        public bool HasLight { get { return Zones.Count > 0 || LedLogo >= 0 || Clusters.Count > 0; } }
         public byte[][] Buttons;
         public byte[] Current, Profile;
 
@@ -67,13 +105,117 @@ static class MouseProtocol
         // onboard-lite (saved on one, wired and over LIGHTSPEED) both use it, and with g502-hub and libratbag treat formats 1–5 alike
         // there. So does format 5 (the G502 X PLUS: GOMM), per OMM's layout builders too (docs/research/omm). Both have a write counter
         // at 0x12 and timeouts at 0x1C and 0x1E, which G-Lite doesn't touch, and their LED records are left as they are
-        // (docs/newer-mice.md).
-        public static bool ClassicFormat(int format) { return KnownFormat(format) || format == 4 || format == 5; }
+        // (docs/newer-mice.md). Format 1 (the original G502, C07D) has it too, with nothing from 0xD0 (its lights are 0x1300) and
+        // 256-byte sectors: its report (docs/reports/g502-c07d.txt) has the live DPI at the default stage, the buttons at 0x20, the name
+        // at 0xA0 and a valid CRC in the last two bytes; libratbag and g502-hub read formats 1 to 5 alike there.
+        public static bool ClassicFormat(int format) { return KnownFormat(format) || format == 1 || format == 4 || format == 5; }
         public bool Savable { get { return Writable && ProfileOk; } }
         public string Key { get { return Sector.ToString("X4"); } }
     }
 
     public const int RomSector = 0x0101;
+
+    // Profile N's factory copy is 0x0100 + N when the mouse has that many (the G502's 0x0102 and 0x0103 are its profiles 2 and 3 as
+    // they left the factory, docs/reports/g502-c07d.txt); otherwise the first.
+    public static int FactorySector(State state)
+    {
+        return state.Sector >= 1 && state.Sector <= state.FactoryProfiles ? 0x0100 + state.Sector : RomSector;
+    }
+
+    // The directory: 4 bytes per profile, its sector (big-endian), enabled, then 00 (LGS, G-Lite) or FF (G HUB), up to FF FF. Only
+    // its first entries are read (one or two calls rather than 16 for the whole sector), so without its CRC an entry that isn't
+    // like these makes it no list at all.
+    public static int[] DirectoryProfiles(byte[] directory, int count, out int[] off)
+    {
+        var sectors = new List<int>();
+        var offSectors = new List<int>();
+        off = new int[0];
+        for (int i = 0; i < count && 4 * i + 3 < directory.Length; i++)
+        {
+            int sector = ReadUInt16BigEndian(directory, 4 * i);
+            if (sector == 0xFFFF) break;
+            if (sector == 0 || sector >= 0x100 || directory[4 * i + 2] > 1 || sectors.Contains(sector)) return new int[0];
+            sectors.Add(sector);
+            if (directory[4 * i + 2] == 0) offSectors.Add(sector);
+        }
+        off = offSectors.ToArray();
+        return sectors.ToArray();
+    }
+
+    // Sets a profile's enabled byte in the directory (libratbag writes the same byte, hidpp20_onboard_profiles_write_dict). Only that
+    // byte and the CRC change. The mouse's own profile button then cycles through it too. The directory as read goes in the log rather
+    // than Backups, whose menu restores profiles only.
+    static void TurnOn(Hidpp hidpp, State state, int sector)
+    {
+        var directory = ReadSector(hidpp, 0x0000, state.SectorSize);
+        int entry = -1;
+        for (int i = 0; 4 * i + 3 < directory.Length && ReadUInt16BigEndian(directory, 4 * i) != 0xFFFF; i++)
+            if (ReadUInt16BigEndian(directory, 4 * i) == sector) { entry = i; break; }
+        if (!Valid(directory) || entry < 0 || directory[4 * entry + 2] > 1)
+            throw new RefusedException("The profile list on the mouse isn't as read, so P" + sector + " wasn't turned on");
+        if (directory[4 * entry + 2] == 1) return;
+        if (!Valid(ReadSector(hidpp, sector, state.SectorSize)))
+            throw new RefusedException("P" + sector + " holds no valid profile, so it wasn't turned on");
+        var asRead = (byte[])directory.Clone();
+        directory[4 * entry + 2] = 1;
+        WriteChecksum(directory);
+        if (hidpp.DeviceLabel != null)
+            Log.Add(hidpp.DeviceLabel, "backup", "Directory at 0000 before turning on profile " + sector.ToString("X4") + ": "
+                + BitConverter.ToString(asRead).Replace("-", ""), "");
+        // A write cut off halfway (the link dropping) would leave the list damaged: it goes back as read, as G9xRegisters.Store does.
+        try { Write(hidpp, 0x0000, directory); }
+        catch (Exception ex)
+        {
+            if (!(ex is IOException || ex is HidppError || ex is TimeoutException)) throw;
+            try { Write(hidpp, 0x0000, asRead); }
+            catch (Exception)
+            {
+                throw new IOException("Turning on P" + sector + " failed (" + ex.Message + ") and the profile list couldn't be put back; log.txt has it as it was.", ex);
+            }
+            throw new IOException("Turning on P" + sector + " failed (" + ex.Message + "), so the profile list as it was is back on the mouse.", ex);
+        }
+        if (hidpp.DeviceLabel != null)
+            Log.Add(hidpp.DeviceLabel, "sent", "Profile " + sector.ToString("X4") + " turned on in the directory at 0000", "ok");
+    }
+
+    static byte[] ReadDirectory(Hidpp hidpp, byte feature, int count)
+    {
+        var directory = new List<byte>();
+        for (int offset = 0; offset < 4 * count + 4; offset += 16) directory.AddRange(Memory(hidpp, feature, 0x0000, offset));
+        return directory.ToArray();
+    }
+
+    // The profiles the footer shows, from fn 0's reply, the directory's first bytes (null when it couldn't be read) and the running
+    // sector; when none, why.
+    public static int[] ShownProfiles(byte[] info, byte[] directory, int running, out int[] off, out string why)
+    {
+        off = new int[0];
+        why = null;
+        if (info[3] < 2) why = "one profile";
+        else if (!State.ClassicFormat(info[1]) && !State.WideFormat(info[1])) why = "profile format " + info[1] + " isn't saved by G-Lite";
+        else if (directory == null) why = "no directory";
+        else
+        {
+            var listed = DirectoryProfiles(directory, info[3], out off);
+            // The running profile listed as off: the enabled byte means something else on this mouse (OMM writes 00 for on and FF
+            // for off on the original SUPERLIGHT, docs/research/more-references.md), so no list, and G-Lite never turns one on.
+            if (Array.IndexOf(off, running) >= 0) why = "the running profile reads as off, so on and off may mean something else";
+            else if (listed.Length == 0) why = "a directory entry isn't as expected";
+            else if (listed.Length == 1) why = "one profile listed";
+            else return listed;
+        }
+        off = new int[0];
+        return new int[0];
+    }
+
+    // fn 3 runs a profile, as the mouse's profile button does. A G Pro Wireless refuses one that's off (error 02, tried 2026-11-28), so
+    // it's turned on first.
+    public static void RunProfile(Hidpp hidpp, State state, int sector)
+    {
+        if (Array.IndexOf(state.Profiles, sector) < 0) throw new RefusedException("That profile isn't on the mouse");
+        if (Array.IndexOf(state.OffProfiles, sector) >= 0) TurnOn(hidpp, state, sector);
+        hidpp.Call(hidpp.FeatureIndex(0x8100), 3, (byte)(sector >> 8), (byte)sector);
+    }
 
     // Where things are in an onboard profile, formats 2 and 3 (libratbag, Solaar and cvuchener's hidpp agree): the report interval in ms,
     // the default DPI stage, five 2-byte stages (little-endian), 4 bytes per button, the name in UTF-16, then an 11-byte LED record per
@@ -161,7 +303,7 @@ static class MouseProtocol
         var light = Decode(profile.Skip(LightRecordsAt + LightRecordLength).Take(LightRecordLength).ToArray());
         int defaultStage = profile[DefaultStageAt], interval = profile[ReportIntervalAt];
         return (defaultStage < stages.Length ? stages[defaultStage] + " DPI" : "DPI stages")
-            + ", " + (light == null ? "lighting" : EffectById(light.Effect).Name)
+            + (light == null ? "" : ", " + EffectById(light.Effect).Name)
             + ", " + (interval > 0 ? 1000 / interval + " Hz" : "");
     }
 
@@ -468,6 +610,35 @@ static class MouseProtocol
         catch (NotSupportedException) { }
         catch (HidppError) { state.Zones.Clear(); }
         if (logo < 0) logo = state.Zones.Count - 1;
+        if (state.Zones.Count == 0)
+        {
+            try
+            {
+                state.Clusters = G915Lighting.Clusters(hidpp);
+                state.Leds = LedIds(hidpp);
+                state.Effects = Effects.Where(effect => state.Clusters.Any(ids => RgbIndex(effect.Id, ids) >= 0))
+                    .Concat(state.Leds.Length > 0 ? new[] { EachLedEffect } : new EffectInfo[0]).ToArray();
+            }
+            catch (NotSupportedException) { state.Clusters.Clear(); }
+            catch (HidppError) { state.Clusters.Clear(); }
+        }
+        // 0x1300 fn 1: the LED, its type (4 the logo) and the modes it takes (big-endian bits, 0x80 breathing), per libratbag's hidpp20.h.
+        if (state.Zones.Count == 0 && state.Clusters.Count == 0)
+        {
+            try
+            {
+                byte ledFeature = hidpp.FeatureIndex(0x1300);
+                int count = Math.Min(8, (int)hidpp.Call(ledFeature, 0)[0]);
+                for (int led = 0; led < count; led++)
+                {
+                    var info = hidpp.Call(ledFeature, 1, (byte)led);
+                    if (info[1] == 4 && (ReadUInt16BigEndian(info, 3) & 0x80) != 0) state.LedLogo = led;
+                }
+                if (state.LedLogo >= 0) state.Effects = LogoEffects;
+            }
+            catch (NotSupportedException) { }
+            catch (HidppError) { state.LedLogo = -1; }
+        }
         try
         {
             byte wheelFeature = hidpp.FeatureIndex(0x2121);
@@ -481,6 +652,7 @@ static class MouseProtocol
             byte profilesFeature = hidpp.FeatureIndex(0x8100);
             state.ProfilesFeature = profilesFeature;
             state.Onboard = hidpp.Call(profilesFeature, 2)[0] == 1;
+            state.Host = !state.Onboard;
             if (state.Onboard)
             {
                 var info = hidpp.Call(profilesFeature, 0);
@@ -488,7 +660,7 @@ static class MouseProtocol
                 state.ButtonCount = Math.Min(16, (int)info[5]);
                 state.Format = info[1];
                 state.FactoryProfiles = info[4];
-                // Formats 2 to 5 keep the rate as an interval in ms, so a faster rate couldn't be saved.
+                // Formats 1 to 5 keep the rate as an interval in ms, so a faster rate couldn't be saved.
                 if (State.ClassicFormat(state.Format)) state.Rates = state.Rates.Where(hz => hz <= 1000).ToArray();
                 state.SectorSize = ReadUInt16BigEndian(info, 7);
                 var current = hidpp.Call(profilesFeature, 4);
@@ -498,6 +670,14 @@ static class MouseProtocol
                 {
                     state.Profile = ReadSector(hidpp, state.Sector, state.SectorSize);
                     state.ProfileOk = Valid(state.Profile) || state.Sector >= 0x100;
+                    if (info[3] >= 2 && (State.ClassicFormat(state.Format) || State.WideFormat(state.Format)))
+                    {
+                        byte[] directory = null;
+                        try { directory = ReadDirectory(hidpp, profilesFeature, info[3]); }
+                        catch (HidppError) { }
+                        string why;
+                        state.Profiles = ShownProfiles(info, directory, state.Sector, out state.OffProfiles, out why);
+                    }
                     if (state.Format >= 6)
                     {
                         bool wide = State.WideFormat(state.Format);
@@ -583,6 +763,8 @@ static class MouseProtocol
 
     public static void SetLight(Hidpp hidpp, State state, MouseLight light)
     {
+        if (state.LedLogo >= 0) { TakeLeds(hidpp); SetLogo(hidpp, state.LedLogo, light); return; }
+        if (state.Clusters.Count > 0) { SetRgbLight(hidpp, state, light); return; }
         byte feature = hidpp.FeatureIndex(0x8070);
         foreach (var zone in state.Zones)
         {
@@ -591,4 +773,101 @@ static class MouseProtocol
             hidpp.Call(feature, 3, new byte[] { (byte)zone.Key, (byte)effectIndex }.Concat(Encode(light)).ToArray());
         }
     }
+
+    // Tried on the original G502 (docs/G502.md): fn 5 is refused (error 02) until software control is 01 (fn 3), then takes the LED,
+    // the mode as two bytes (00 80, breathing), the brightness and the period in ms (two bytes each); brightness and speed showed on
+    // the logo. The brightness is taken to be 0 to 255, since the logo read FF lit steadily as it came. Control goes back to the
+    // firmware after (fn 3 00), as libratbag's driver does: the logo kept what was set and the DPI lights showed the DPI as before.
+    // Given back on each change, the logo flickered while a slider moved, so HidppMouse holds it until the page gives it back.
+    public static void SetLogo(Hidpp hidpp, int led, MouseLight light)
+    {
+        int brightness = light.Effect == 0x00 ? 0 : Math.Max(1, Math.Min(100, light.Bright)) * 255 / 100;
+        int period = light.Effect == 0x0A ? Math.Max(1000, Math.Min(20000, light.Period)) : 0;
+        hidpp.Call(hidpp.FeatureIndex(0x1300), 5, (byte)led, 0x00, 0x80, (byte)(brightness >> 8), (byte)brightness,
+            (byte)(period >> 8), (byte)period);
+    }
+
+    public static void TakeLeds(Hidpp hidpp) { hidpp.Call(hidpp.FeatureIndex(0x1300), 3, 0x01); }
+
+    // Where a cluster lists an effect: Cycle is the older 0x03 or the smooth 0x15 the keyboards have; Each LED runs on Static.
+    public static int RgbIndex(byte effect, byte[] ids)
+    {
+        if (effect == EachLed) effect = 0x01;
+        int index = Array.IndexOf(ids, effect);
+        return index >= 0 || effect != 0x03 ? index : Array.IndexOf(ids, (byte)0x15);
+    }
+
+    // A 0x8071 mouse: software control first, as smasty/g203-led, libg203lightsync and lghub-linux do on a G203 LIGHTSYNC (fn 5
+    // `01 03 05`), then fn 1 on each cluster with the effect's index, its parameters and 01 at byte 12 (the same tools). Static's colour
+    // is scaled by the brightness, which Breathe and Cycle take as their intensity (the keyboards' encoding, G515Profile and
+    // G915Lighting). Each LED then sends a colour per LED on 0x8081, fn 1 `<id> R G B` and fn 7 (g203-led's "triple", ids 1 to 3 left
+    // to right). The mouse doesn't keep any of it (g203-led's note): G-Lite does, and sends it again (MousePage.LiveOnly).
+    static void SetRgbLight(Hidpp hidpp, State state, MouseLight light)
+    {
+        byte feature = hidpp.FeatureIndex(0x8071);
+        hidpp.Call(feature, 5, 0x01, 0x03, 0x05);
+        bool each = light.Effect == EachLed && light.Leds != null && state.Leds.Length > 0;
+        int brightness = Math.Max(1, Math.Min(100, light.Bright));
+        for (int cluster = 0; cluster < state.Clusters.Count; cluster++)
+        {
+            int index = RgbIndex(light.Effect, state.Clusters[cluster]);
+            if (index < 0) continue;
+            byte id = state.Clusters[cluster][index];
+            var lighting = new Lighting
+            {
+                Effect = id, Color = each ? light.Leds[0] : light.Color, Period = light.Period, Intensity = brightness
+            };
+            var parameters = new byte[13];
+            parameters[0] = (byte)cluster;
+            parameters[1] = (byte)index;
+            // G915Lighting.Encode gives the smooth cycle and wave (0x15, 0x16) a full intensity, which the keyboards set with 0x8040.
+            var encoded = id == 0x01 || id == 0x15 || id == 0x16 ? G515Profile.Encode(lighting, brightness)
+                : id == 0x00 ? new byte[10] : G915Lighting.Encode(id, lighting);
+            Array.Copy(encoded, 0, parameters, 2, 10);
+            parameters[12] = 0x01;
+            hidpp.Call(feature, 1, parameters);
+        }
+        if (!each) return;
+        // fn 1 only, four LEDs to a message, the last repeated to fill one (the keyboards' fn 6 groups aren't known on a mouse).
+        byte strip = hidpp.FeatureIndex(0x8081);
+        for (int start = 0; start < state.Leds.Length; start += 4)
+        {
+            var entries = new List<byte>();
+            for (int led = start; led < start + 4; led++)
+            {
+                int at = Math.Min(led, state.Leds.Length - 1);
+                int color = Scale(at < light.Leds.Length ? light.Leds[at] : light.Color, brightness);
+                entries.AddRange(new[] { (byte)state.Leds[at], (byte)(color >> 16), (byte)(color >> 8), (byte)color });
+            }
+            hidpp.Call(strip, 1, entries.ToArray());
+        }
+        KeyLights.ShowFrame(hidpp, strip);
+    }
+
+    // 0x8081's LED ids, page by page (fn 0 `00 <page> 00`, a bit per id from byte 2, 112 to a page), keeping those read before a page
+    // the mouse refuses; none without 0x8081.
+    static int[] LedIds(Hidpp hidpp)
+    {
+        var ids = new List<int>();
+        byte feature;
+        try { feature = hidpp.FeatureIndex(0x8081); }
+        catch (NotSupportedException) { return new int[0]; }
+        for (int page = 0; page < 3; page++)
+        {
+            byte[] bits;
+            try { bits = hidpp.Call(feature, 0, 0, (byte)page, 0); }
+            catch (HidppError) { break; }
+            for (int i = 0; i < 14; i++)
+                for (int bit = 0; bit < 8; bit++)
+                    if ((bits[2 + i] >> bit & 1) != 0) ids.Add(page * 112 + i * 8 + bit);
+        }
+        return ids.ToArray();
+    }
+
+    static int Scale(int color, int percent)
+    {
+        return ((color >> 16 & 0xFF) * percent / 100) << 16 | ((color >> 8 & 0xFF) * percent / 100) << 8 | (color & 0xFF) * percent / 100;
+    }
+
+    public static void ReleaseLeds(Hidpp hidpp) { hidpp.Call(hidpp.FeatureIndex(0x1300), 3, 0x00); }
 }

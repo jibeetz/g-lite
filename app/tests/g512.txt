@@ -12,6 +12,7 @@ open
   8070 fn2  01 02 FF
   8070 fn2  01 03 FF
   8070 fn2  01 04 FF
+  8070 fn0
   4540 fn0
   = status "" [Report] G-Lite preset=– [New…] […] View=Settings Zone=All Effect=- Brightness=100 (off) Speed=0 (off) [Revert (off)]
 pick Effect Rain

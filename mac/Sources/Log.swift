@@ -22,11 +22,16 @@ enum Log {
         0x2201: [0, 1, 2], 0x2202: [0, 1, 2, 3, 4, 5], 0x4540: [0], 0x8010: [0], 0x8020: [0], 0x8040: [0, 1],
         0x8060: [0, 1], 0x8061: [0, 1, 2], 0x8070: [0, 1, 2], 0x8071: [0], 0x8081: [0], 0x8100: [0, 2, 4, 5, 0xB],
         0x8110: [0], 0x8101: [8, 0xC], 0x8300: [0], 0x8310: [0, 1, 2],
+        0x1C00: [0, 1, 2, 3], 0x2100: [0], 0x4531: [0, 1, 2], 0x4600: [0, 1], 0x6501: [0],
     ]
 
     static func isRead(_ id: Int, _ fn: Int) -> Bool { reads[id]?.contains(fn) ?? false }
 
+    // Settings' Enable logging, on by default; off, nothing is written. Read once: add runs for every message sent.
+    static var on = Settings.get("log") != "0" { didSet { Settings.set("log", on ? "1" : "0") } }
+
     static func add(_ who: String, _ kind: String, _ text: String, _ result: String = "") {
+        guard on else { return }
         let line = [stamp.string(from: Date()), oneLine(who), kind, oneLine(text), result].joined(separator: "\t") + "\n"
         gate.lock(); defer { gate.unlock() }
         let manager = FileManager.default

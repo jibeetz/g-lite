@@ -48,7 +48,7 @@ final class KeyboardPage: DevicePage {
     private var setupKey: String { "screen." + device.settingsKey }
     private lazy var screenBox: ScreenBox = {
         let box = ScreenBox(setup: ScreenSettings.fromText(Settings.get(setupKey)), brightness: false, battery: device.has(0x1004),
-                            lit: "the keys", pauseFor: "For the live effects and Screen", counts: picture.map { picture in { setup in setup.counts(KeyField.from(picture)) } }) { ScreenSettings.defaults() }
+                            pauseFor: "Live effects", counts: picture.map { picture in { setup in setup.counts(KeyField.from(picture)) } }) { ScreenSettings.defaults() }
         box.changed = { [weak self] setup in
             guard let self = self else { return }
             Settings.set(self.setupKey, setup.toText())
@@ -76,12 +76,12 @@ final class KeyboardPage: DevicePage {
         color.target = self; color.action = #selector(changed)
         save.target = self; save.action = #selector(saveClicked); save.keyEquivalent = "\r"
         revert.target = self; revert.action = #selector(revertClicked)
-        rows["effect"] = Rows.row("Effect", "What the lighting does", effect)
-        rows["color"] = Rows.row("Color", "The effect's color", color)
-        rows["direction"] = Rows.row("Direction", "Which way the effect moves", direction)
-        rows["level"] = Rows.row("Brightness", "How bright the keys are", Rows.slider(level, levelValue))
-        rows["speed"] = Rows.row("Speed", "How fast the effect moves", Rows.slider(speed, speedValue))
-        rows["intensity"] = Rows.row("Intensity", "How strong the effect is", Rows.slider(intensity, intensityValue))
+        rows["effect"] = Rows.row("Effect", "", effect)
+        rows["color"] = Rows.row("Color", "", color)
+        rows["direction"] = Rows.row("Direction", "", direction)
+        rows["level"] = Rows.row("Brightness", "", Rows.slider(level, levelValue))
+        rows["speed"] = Rows.row("Speed", "", Rows.slider(speed, speedValue))
+        rows["intensity"] = Rows.row("Intensity", "", Rows.slider(intensity, intensityValue))
         let lightRows: [NSView] = [rows["effect"]!] + screenBox.rows
             + ["color", "direction", "level", "speed", "intensity"].map { rows[$0]! } + screenBox.pauseRows
         lightingSection = Rows.section("Lighting", lightRows)
@@ -128,7 +128,7 @@ final class KeyboardPage: DevicePage {
         gameBox?.section.isHidden = !showingGame
         gameBox?.show()
         rows["effect"]?.hint.stringValue = picture != nil && screening ? "Pick an area below, then click or drag over keys to give them to it"
-            : "What the lighting does"
+            : ""
         viewPick.selectedSegment = showingGame ? 1 : 0
         rows["direction"]?.isHidden = !info.direction
         intensity.integerValue = current.intensity

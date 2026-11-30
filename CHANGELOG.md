@@ -2,25 +2,73 @@
 
 ## [Unreleased]
 
+## [0.1.3-beta] - 2026-11-30
+
 ### Added
 
-- MX Mechanical Mini and MX Keys S: a picture of the keyboard, lit while its backlight is on, as bright as its level and with its effect (Contrast, Breathing, Waves, Reaction to key presses, Random), with ISO's Enter when the keyboard's layout is ISO. Tried on a real Mini.
-- MX keyboards: the backlight's levels are numbered 0 (off) to 7, as in Logi Options+.
-- Reports read how each 0x1B04 control reports now (fn 2): diverted or remapped by an app like Logi Options+.
-- MX keyboards and mice: keys Logi Options+ had taken over (diverted) work again once it's stopped, from Settings or before G-Lite started; until now they did nothing until the device reconnected. Tried on an MX Mechanical Mini.
-- MX keyboards: the backlight's effects (Static, Contrast, Breathing, Waves, Reaction, Random) and battery saving, where the keyboard has them, and a Keys section: F1–F12 as media keys or standard keys, and turning off Caps Lock, Num Lock, Scroll Lock, Insert or the Windows key. The MX Mechanical Mini's effects, F1–F12 and disabled keys were tried on it. The effect and F1–F12 aren't set again when the keyboard comes back, since its own keys change them.
+- Startup effect and Demo at startup: on mice, the G560 and the keyboards with 0x8070, rows turn off the light show a device plays when it powers on (G HUB's "Device startup effect") and the demo some play from power-on until software sets their lighting, each shown when the device has the setting. They're kept on the device, so they hold at every boot without G-Lite running. The startup effect tried on a G413; untried on a mouse. Device reports read them, and the device's other power-on lighting settings. The demo has both G203s.
+- Lighting on mice that light through 0x8071 (the G203 LIGHTSYNC, and the G502 X PLUS): Off, Static, Breathe and Cycle, with colour, brightness and speed, set live and kept by G-Lite, which sends it again when the screen opens, since the mouse doesn't keep it. On a mouse with separate LEDs (the G203 LIGHTSYNC's three along its strip), Each LED gives each its own colour. Built from g203-led and lghub-linux; untried on a real one.
+- G19 and G19s: the G510's screen, with the backlight Off, Static, Breathe or Cycle, its colour, brightness and speed, M1–M3 each with its own lighting and G key bindings, and presets, on a picture of the keyboard. Built from G19Control's measurements on a real one; untried here. The LCD is left out: it needs a driver G-Lite doesn't install.
+- G510 and G19: the G key bindings work. G-Lite sends the bound click, keystroke or media key while it runs, and the keyboard's M1, M2 and M3 switch the set, as in Logitech Gaming Software. On the G19, a G key left on Default types its F key, as it does without Logitech software; Disabled makes it do nothing, and G-Lite hides that F key for the keys it acts on. Untried on real keyboards. A Reset row puts the G keys of the M set shown back to unbound.
+
+## [0.1.2-beta] - 2026-11-29
+
+### Added
+
+- The original G502 (Proteus Core, "Tunable FPS Gaming Mouse G502", C07D): Save to mouse, Bindings, the report rate and Restore the factory profile, as on the G502 HERO, and its buttons' names. Its profiles are format 1, which G-Lite only read until now. Tried on a real one.
+- The original G502's logo: Off, Static and Breathe, with brightness and speed. It's set live (no profile holds it), kept by G-Lite and sent again when the screen loads. The DPI lights stay the mouse's: G-Lite hands the lights back a second after the last change, and the logo blinks once then. Tried on a real one.
+- Device reports name the Logitech software running, and for onboard profiles which ones a mouse screen shows in its footer, or why none.
+- Device reports include 0x1300's LEDs (count, info, state and who controls them), and the Craft's and MX Master's other features: the crown (0x4600), the layout for each computer (0x4531), key assignments (0x1C00), vertical scrolling (0x2100) and gestures (0x6501).
+- Craft keyboard: Crown mode (Ratchet or Free spin) and its Layout for this computer (Windows, macOS or iOS), as Logi Options+ offers them. A crown a stopped Logi Options+ left diverted turns again, like its keys. Untried on a real one.
+- Craft keyboard: its keys in a Bindings view, a row for each of the 17 it lets be changed (screen brightness, Task View, the media keys, Calculator, Lock and the others), picking Default, a media key, Calculator, Print Screen, Show desktop, Task View, Lock the PC, Task Manager, Disabled or a recorded shortcut. Stored on the keyboard for this computer, so it works without software running; G-Lite backs up every key before each change, and the Backups button restores a backup or the factory assignments. Untried on a real one.
+- Craft keyboard: a picture of its keys, with the crown, lit while the backlight is on, as bright as its level. The demo has a Craft.
+- Keyboards whose backlight level only their own keys set (the Craft, the MX Mechanical Mini's first firmware) show the level read when the screen loads, without a slider to change it.
+- The Model line names a wireless ID after the receiver the device came through: Unifying 4066 rather than LIGHTSPEED 4066 for a Craft on a Unifying receiver.
+- MX mice with SmartShift: the scroll wheel's Mode, Ratchet or Free spin, as the mode shift button sets it.
+- The first MX Master: Natural scrolling for its thumb wheel, and its thumb wheel works again when a stopped Logi Options+ left it taken over. Untried on a real one.
+- MX mice: Buttons in a Bindings view, where a button can take another's action among those the mouse allows (on the first MX Master, Back and Forward can be left click, right click, Back or Forward; middle click, the gesture button and the mode shift button any of the seven). The mouse does it itself, without software running; it forgets it when it resets, so G-Lite sends it again each time the mouse connects. Untried on a real one.
+- Bindings offer Cycle profile, which goes back to the first profile after the last one (Next profile stops there on a G Pro Wireless). And Task Manager, which opens Windows' Task Manager (the device sends Ctrl+Shift+Esc). Both tried on a G Pro Wireless.
+- A mouse or G815/G915 that G HUB or Logitech Gaming Software left running from the PC (host mode: G HUB's On-board memory mode off, LGS's Automatic game detection) goes back to its onboard profiles when its screen opens, and when Settings stops them. While one of them runs, the status line says so, with a button that stops it as Settings does. Nothing is written to the device's memory. Tried on a G Pro Wireless. Save to mouse, a restore and a profile switch change nothing when G HUB took the mouse again since the screen read it; the unsaved changes stay, to save once it's back.
+- Mice G-Lite saves to, with two or more onboard profiles in their list (on or off), show them in the footer, P1, P2 and so on, like a keyboard's M keys: picking one runs it on the mouse, and Save to mouse writes the one running (Save to P2). Restore the factory profile gives each profile its own factory copy when the mouse has one per profile. Tried on the original G502. The Backups menu names the profile it restores (Restore the factory profile to P2) and the profile of each backup. Profiles G HUB left turned off show too (a G Pro Wireless has five, only the first on): picking one turns it on, since the mouse won't run a profile that's off, then runs it. The mouse's own profile button then cycles through it as well. Tried on a G Pro Wireless. The PRO X SUPERLIGHT 2 and PRO X 2 DEX get them too, untried; a mouse whose list marks the running profile off shows none, since its on and off bytes then mean something else.
+
+### Fixed
+
+- A device screen repainted all of itself on every change, so its lines flickered while a slider moved.
+- A choice of segments (a mouse's DPI stages) whose labels changed while the same one stayed picked showed the old labels until hovered, as after switching to a profile with another value for that stage.
+- On a mouse whose light is live only (the G305 and G304), moving a lighting slider turned Save on and the status to not saved, then back, flickering.
+- On a mouse whose light is live only, Saved to the mouse and Restored… gave way at once to Matches the mouse, when the light was sent again.
+- Quit G-Lite in the tray menu now quits like the window's Quit: the screen shown is left and the devices' last calls finish first.
+
+## [0.1.1-beta] - 2026-11-27
+
+### Added
+
+- MX keyboards: the backlight's effects (Static, Contrast, Breathing, Waves, Reaction, Random) and battery saving, where the keyboard has them, and a Keys section: F1–F12 as media keys or standard keys, and turning off Caps Lock, Num Lock, Scroll Lock, Insert or the Windows key. F1–F12 is set for this computer by its Easy-Switch number, since the MX Keys S ignores the "computer in use" value. The effect and F1–F12 aren't set again when the keyboard comes back, since its own keys change them. Tried on a real MX Mechanical Mini (the effects, F1–F12 and disabled keys) and MX Keys S (F1–F12).
+- MX Mechanical Mini and MX Keys S: a picture of the keyboard, lit while its backlight is on, as bright as its level and with its effect, with ISO's Enter when the keyboard's layout is ISO. Tried on a real Mini.
 - A backlight setting the keyboard doesn't have is left out once it's read (the MX Mechanical Mini on its first firmware has no automatic mode, levels or fade delays).
+- MX keyboards and mice: keys Logi Options+ had taken over (diverted) work again once it's stopped, from Settings or before G-Lite started; until now they did nothing until the device reconnected. Tried on an MX Mechanical Mini.
 - Settings: Logi Options+ in the Services box, stopped and started like G HUB (its service and its programs), since it sets the MX devices' settings again over G-Lite's.
+- G305 and G304: a picture of the mouse in its own shape, from its top view, with the LED under the DPI button lit as the mouse's light is.
+- Reports read F1–F12's setting for each computer (0x40A3), the keys that can be turned off (0x4521), and how each 0x1B04 control reports now (fn 2): diverted or remapped by an app like Logi Options+.
 
 ### Changed
 
+- Settings and the device screens: the rows sit on the page, without boxes or lines between them, under small capital headings, and are lower (44 pixels, from 64). A row shows its title, and under it, in a smaller dim font, a short hint only where it says something the title doesn't (most hints are gone). Report and Backups have icons. A mouse's Bindings show the button being pressed by its name in the accent colour.
+- The window: screens fill the width right of the sidebar, the controls on the right of each row keeping to its edge, and the footer stays at the bottom. Thin lines along the sidebar's edge and the top of the screens, joined by the rounded corner, and under a screen's header and above its footer, so the rows scroll under the header instead of looking cut. More room under the device pictures and above the first section. An empty device list says No device found.
+- The sidebar's edge and the line under a screen's picture can be dragged: a wider sidebar (up to 400), a taller or shorter picture on every screen. They start at their usual sizes each time.
+- Settings: Logs moves from the sidebar to a Logs section after Services, with Show logs, and Enable logging, on by default (off, G-Lite writes nothing to log.txt). The Logs screen has a Back button to Settings. Check for updates is now called Check for updates automatically.
+- MX keyboards: the backlight's levels are numbered 0 (off) to 7, as in Logi Options+.
 - The G560 is marked Works: it was tried on real speakers.
 
 ### Fixed
 
+- Device screens scroll to their last row again after the window moves to a screen with another scale and back; the rows' height came back short (a third, from 150% to 100%).
+- A program holding settings.txt for a moment (an antivirus scan, a sync client) no longer stops G-Lite with an error: reading and writing it are tried again, and a read that still fails gives what was read last.
+- The scroll bar of Settings and the device screens shows as soon as the rows grow taller than the screen (an effect or view picked, the first load); it waited for something else to repaint it.
+- The outlines of boxes, buttons, dropdowns, pickers and switches are one sharp pixel; they were drawn half bright over two.
+- The Update and Logs screens: their footer stays at the bottom and the changelog or log fills the window when it was resized while they were hidden.
 - Easy-Switch: after switching, the Computer picker shows the computer the device went to, not the one it left, and the device is read again when it comes back.
 - MX keyboards: turning Automatic off sets the level the Level slider shows, not the one the room's light had set, level 0 (off) too.
-- MX Keys S: F1–F12 as media keys does something: it's set for this computer by its Easy-Switch number, since the MX Keys S ignores the "computer in use" G-Lite sent. Reports show the setting for each computer.
 
 ## [0.1.0-beta] - 2026-11-25
 

@@ -168,12 +168,50 @@ static class Ui
     // Pages are laid out at this size before they're scaled and placed, so their anchors measure from it.
     public static readonly Size PageSize = new Size(656, 730);
 
-    // A row of a Settings box: a title at 12 and a hint at 33, or a 32 high control at 16.
-    public const int RowHeight = 64;
+    // A row of Settings and the device screens: its title (and hint) centred, a single line label at 13, a 32 high control at 6.
+    public const int RowHeight = 44;
 
     // A page's footer stays at the bottom of the window, and a box that ends above it grows down to it.
     public const AnchorStyles Footer = AnchorStyles.Bottom | AnchorStyles.Left;
     public const AnchorStyles Tall = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left;
+
+    // A page as wide as the window lets it, built at PageSize: once built, each control is anchored where it is. One across most of
+    // its parent's width stretches with it, one in the right half keeps its distance from the right edge, the rest stay at the left;
+    // the vertical anchors are kept. Done inside plain containers, the settings boxes and the scrolling sheets too.
+    // A Tag overrides the rule: StaysLeft (the preset row's "…", just right of the middle), StaysRight (the report's Back, just left of
+    // it, with the buttons it goes with), Centred (the empty screen's two buttons), Across, stretching though it doesn't span the width
+    // (the status line, which the footer's buttons cover otherwise; the Screen effect's preview, up to the zone list).
+    public static readonly object StaysLeft = new object(), StaysRight = new object(), Centred = new object(), Across = new object();
+
+    // True while the window scales to a new DPI (MainWindow.Rescale): a layout from sizes read then mixes scaled and unscaled ones,
+    // and its result gets scaled again (the sidebar's bottom buttons ended below the window at 150%). Pages wait, and lay out after.
+    public static bool Rescaling;
+
+    public static void Stretch(Control parent)
+    {
+        var scroll = parent as ScrollPanel;
+        if (scroll != null)
+        {
+            // The sheet at its width in design units, like the page: built while Ui.DpiScale is already the screen's, it's narrower
+            // by the scaled bar, which anchored the boxes past its right edge at 150% and up.
+            if (scroll.ShowBar) scroll.Sheet.Width = scroll.Width - ScrollPanel.BarWidth;
+            Stretch(scroll.Sheet);
+            return;
+        }
+        int width = parent.Width;
+        foreach (Control control in parent.Controls)
+        {
+            var vertical = control.Anchor & (AnchorStyles.Top | AnchorStyles.Bottom);
+            if (vertical == 0) vertical = AnchorStyles.Top;
+            bool across = control.Width > width / 2 && control.Left < width / 5 && width - control.Right < width / 5;
+            control.Anchor = vertical | (control.Tag == Centred ? AnchorStyles.None
+                : across || control.Tag == Across ? AnchorStyles.Left | AnchorStyles.Right
+                : (control.Left + control.Width / 2 > width / 2 && control.Tag != StaysLeft) || control.Tag == StaysRight ? AnchorStyles.Right
+                : AnchorStyles.Left);
+            if (control is ScrollPanel || control is RoundedBox || control is ReportView || control.GetType() == typeof(Control))
+                Stretch(control);
+        }
+    }
 
     public static T Add<T>(Control parent, T control, int x, int y, int width, int height) where T : Control
     {
@@ -198,8 +236,12 @@ static class Ui
         return path;
     }
 
+    // Callers outline at x.5 (0.5 to Width - 0.5), the middle of the edge pixels: with GDI+'s default pixel offset, pixel centres are
+    // on whole coordinates, so the 1 px edge fell between two pixels and was drawn half bright over both.
     public static void Fill(Graphics graphics, RectangleF bounds, float radius, Color fill, Color edge)
     {
+        var offset = graphics.PixelOffsetMode;
+        graphics.PixelOffsetMode = PixelOffsetMode.Half;
         using (var path = Round(bounds, radius))
         using (var brush = new SolidBrush(fill))
         using (var pen = new Pen(edge))
@@ -207,6 +249,7 @@ static class Ui
             graphics.FillPath(brush, path);
             if (edge != fill) graphics.DrawPath(pen, path);
         }
+        graphics.PixelOffsetMode = offset;
     }
 
     public static Color Mix(Color from, Color to, double amount)
@@ -241,6 +284,18 @@ static class Icons
                 case "refresh":
                     graphics.DrawArc(pen, 4, 4, 16, 16, -10, -305);
                     graphics.DrawLines(pen, new[] { new PointF(20, 4), new PointF(20, 10.5f), new PointF(13.5f, 10.5f) });
+                    break;
+                // A page with its corner folded, and two lines of text.
+                case "report":
+                    graphics.DrawLines(pen, new[] { new PointF(14, 3.5f), new PointF(6, 3.5f), new PointF(6, 20.5f), new PointF(18.5f, 20.5f),
+                        new PointF(18.5f, 8), new PointF(14, 3.5f), new PointF(14, 8), new PointF(18.5f, 8) });
+                    graphics.DrawLine(pen, 9, 13, 15.5f, 13); graphics.DrawLine(pen, 9, 16.5f, 15.5f, 16.5f);
+                    break;
+                // A clock with an arrow turning back: refresh's, mirrored, with hands.
+                case "history":
+                    graphics.DrawArc(pen, 4, 4, 16, 16, 190, 305);
+                    graphics.DrawLines(pen, new[] { new PointF(4, 4), new PointF(4, 10.5f), new PointF(10.5f, 10.5f) });
+                    graphics.DrawLines(pen, new[] { new PointF(12, 8), new PointF(12, 12), new PointF(15, 14) });
                     break;
                 case "lines":
                     graphics.DrawLine(pen, 5, 7, 19, 7); graphics.DrawLine(pen, 5, 12, 19, 12); graphics.DrawLine(pen, 5, 17, 13, 17);

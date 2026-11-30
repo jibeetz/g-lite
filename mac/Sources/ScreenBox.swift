@@ -25,8 +25,8 @@ final class ScreenBox: NSObject {
     private(set) var rows: [RowView] = []
     private(set) var pauseRows: [RowView] = []
 
-    // lit: what the effect lights, for the hints (the keys, the light, the lights); pauseFor: the pause row's hint.
-    init(setup: ScreenSettings, brightness: Bool, battery: Bool = false, lit: String, pauseFor: String = "For the Screen effect",
+    // pauseFor: the pause rows' hint.
+    init(setup: ScreenSettings, brightness: Bool, battery: Bool = false, pauseFor: String = "For the Screen effect",
          counts: ((ScreenSettings) -> [Int])? = nil, reset: @escaping () -> [Zone]) {
         self.setup = setup
         self.reset = reset
@@ -63,14 +63,14 @@ final class ScreenBox: NSObject {
         let zonesControl = NSStackView(views: [preview, buttons])
         zonesControl.alignment = .bottom
         zonesControl.spacing = 12
-        let zonesRow = Rows.row("Zones", counts == nil ? "" : "Drag to move, the corner to resize", zonesControl)
-        rows = [zonesRow, Rows.row("Monitor", "The screen \(lit) follow", monitorPopup),
-                Rows.row("Color boost", "Stronger screen colors on \(lit)", Rows.slider(boost, boostValue)),
-                Rows.row("Update rate", "How often \(lit) follow the screen", Rows.slider(rate, rateValue))]
-        if brightness { rows.append(Rows.row("Brightness", "How bright \(lit) are", Rows.slider(bright, brightValue))) }
-        rows.append(Rows.row("Smooth changes", "Colors fade instead of jumping", smooth))
+        let zonesRow = Rows.row("Zones", "", zonesControl)
+        rows = [zonesRow, Rows.row("Monitor", "", monitorPopup),
+                Rows.row("Color boost", "", Rows.slider(boost, boostValue)),
+                Rows.row("Update rate", "", Rows.slider(rate, rateValue))]
+        if brightness { rows.append(Rows.row("Brightness", "", Rows.slider(bright, brightValue))) }
+        rows.append(Rows.row("Smooth changes", "", smooth))
         pauseRows = [Rows.row("Pause when screen off or locked", pauseFor, pause)]
-        if battery { pauseRows.append(Rows.row("Pause on low battery", pauseFor + ", on a wireless keyboard", lowBattery)) }
+        if battery { pauseRows.append(Rows.row("Pause on low battery", pauseFor, lowBattery)) }
         show()
     }
 

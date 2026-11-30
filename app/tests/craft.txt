@@ -1,0 +1,276 @@
+open
+  1B04 fn0
+  1B04 fn1
+  1B04 fn2  00 D1
+  1B04 fn1  01
+  1B04 fn2  00 D2
+  1B04 fn1  02
+  1B04 fn2  00 D3
+  1B04 fn1  03
+  1B04 fn2  00 C7
+  1B04 fn3  00 C7 02
+  1B04 fn1  04
+  1B04 fn2  00 C8
+  1B04 fn3  00 C8 02
+  1B04 fn1  05
+  1B04 fn2  00 E0
+  1B04 fn3  00 E0 02
+  1B04 fn1  06
+  1B04 fn2  00 E1
+  1B04 fn3  00 E1 02
+  1B04 fn1  07
+  1B04 fn2  00 6E
+  1B04 fn3  00 6E 02
+  1B04 fn1  08
+  1B04 fn2  00 E2
+  1B04 fn1  09
+  1B04 fn2  00 E3
+  1B04 fn1  0A
+  1B04 fn2  00 E4
+  1B04 fn3  00 E4 02
+  1B04 fn1  0B
+  1B04 fn2  00 E5
+  1B04 fn3  00 E5 02
+  1B04 fn1  0C
+  1B04 fn2  00 E6
+  1B04 fn3  00 E6 02
+  1B04 fn1  0D
+  1B04 fn2  00 E7
+  1B04 fn3  00 E7 02
+  1B04 fn1  0E
+  1B04 fn2  00 E8
+  1B04 fn3  00 E8 02
+  1B04 fn1  0F
+  1B04 fn2  00 E9
+  1B04 fn3  00 E9 02
+  1B04 fn1  10
+  1B04 fn2  00 0A
+  1B04 fn3  00 0A 02
+  1B04 fn1  11
+  1B04 fn2  00 BF
+  1B04 fn3  00 BF 02
+  1B04 fn1  12
+  1B04 fn2  00 EA
+  1B04 fn3  00 EA 02
+  1B04 fn1  13
+  1B04 fn2  00 6F
+  1B04 fn3  00 6F 02
+  1B04 fn1  14
+  1B04 fn2  00 EC
+  1B04 fn1  15
+  1B04 fn2  00 EB
+  1B04 fn1  16
+  1B04 fn1  17
+  4600 fn1
+  4600 fn2  01
+  1982 fn0
+  1982 fn2
+  1814 fn0
+  1815 fn0
+  1815 fn1
+  1815 fn3
+  1815 fn1  01
+  1815 fn3  01
+  1815 fn1  02
+  40A3 fn0
+  1C00 fn1
+  1C00 fn2
+  1C00 fn3  00 C7
+  1C00 fn2  01
+  1C00 fn3  00 C8
+  1C00 fn2  02
+  1C00 fn3  00 E0
+  1C00 fn2  03
+  1C00 fn3  00 E1
+  1C00 fn2  04
+  1C00 fn3  00 6E
+  1C00 fn2  05
+  1C00 fn3  00 E2
+  1C00 fn2  06
+  1C00 fn3  00 E3
+  1C00 fn2  07
+  1C00 fn3  00 E4
+  1C00 fn2  08
+  1C00 fn3  00 E5
+  1C00 fn2  09
+  1C00 fn3  00 E6
+  1C00 fn2  0A
+  1C00 fn3  00 E7
+  1C00 fn2  0B
+  1C00 fn3  00 E8
+  1C00 fn2  0C
+  1C00 fn3  00 E9
+  1C00 fn2  0D
+  1C00 fn3  00 0A
+  1C00 fn2  0E
+  1C00 fn3  00 BF
+  1C00 fn2  0F
+  1C00 fn3  00 EA
+  1C00 fn2  10
+  1C00 fn3  00 6F
+  4521 fn0
+  4521 fn1
+  4600 fn1
+  4531 fn0
+  4531 fn1
+  4531 fn1  01
+  4531 fn1  02
+  4531 fn2
+  = status "The crown and 15 keys Logi Options+ had taken over work again." [Report] [Backups] G-Lite preset=– [New…] […] View=Settings Backlight=on Level=9 (off) Crown mode=Ratchet Layout=Windows F1–F12 as media keys=on Disable Caps Lock=off [Revert (off)] Disable Scroll Lock=off Disable Insert=off Disable Windows key=off Computer=1: Desk PC
+pick Crown mode Free spin
+  4600 fn2  00 01
+  = status "Applied to the keyboard." [Report] [Backups] G-Lite preset=– [New…] […] View=Settings Backlight=on Level=9 (off) Crown mode=Free spin Layout=Windows F1–F12 as media keys=on Disable Caps Lock=off [Revert] Disable Scroll Lock=off Disable Insert=off Disable Windows key=off Computer=1: Desk PC
+pick Layout macOS
+  4531 fn3  00 01
+  = status "Applied to the keyboard." [Report] [Backups] G-Lite preset=– [New…] […] View=Settings Backlight=on Level=9 (off) Crown mode=Free spin Layout=macOS F1–F12 as media keys=on Disable Caps Lock=off [Revert] Disable Scroll Lock=off Disable Insert=off Disable Windows key=off Computer=1: Desk PC
+press Backlight
+  1982 fn0
+  1982 fn1  00 01 FF
+  = status "Applied to the keyboard." [Report] [Backups] G-Lite preset=– [New…] […] View=Settings Backlight=off Level=9 (off) Crown mode=Free spin Layout=macOS F1–F12 as media keys=on Disable Caps Lock=off [Revert] Disable Scroll Lock=off Disable Insert=off Disable Windows key=off Computer=1: Desk PC
+press Revert changes
+  4600 fn2  00 02
+  4531 fn3
+  1982 fn0
+  1982 fn1  01 01 FF
+  = status "" [Report] [Backups] G-Lite preset=– [New…] […] View=Settings Backlight=on Level=9 (off) Crown mode=Ratchet Layout=Windows F1–F12 as media keys=on Disable Caps Lock=off [Revert (off)] Disable Scroll Lock=off Disable Insert=off Disable Windows key=off Computer=1: Desk PC
+pick View Bindings
+  = status "" [Report] [Backups] G-Lite preset=– [New…] […] View=Bindings Screen brightness down=Default Screen brightness up=Default Task View=Default Action Center=Default Show desktop=Default Backlight down=Default Backlight up=Default Previous track=Default [Revert (off)] Play or pause=Default Next track=Default Mute=Default Volume down=Default Volume up=Default Calculator=Default Print Screen=Default Context menu=Default Lock=Default
+pick Mute Play or pause
+  1C00 fn3  00 C7
+  1C00 fn3  00 C8
+  1C00 fn3  00 E0
+  1C00 fn3  00 E1
+  1C00 fn3  00 6E
+  1C00 fn3  00 E2
+  1C00 fn3  00 E3
+  1C00 fn3  00 E4
+  1C00 fn3  00 E5
+  1C00 fn3  00 E6
+  1C00 fn3  00 E7
+  1C00 fn3  00 E8
+  1C00 fn3  00 E9
+  1C00 fn3  00 0A
+  1C00 fn3  00 BF
+  1C00 fn3  00 EA
+  1C00 fn3  00 6F
+  1C00 fn4  00 E7 00 07 00 CD
+  1C00 fn3  00 E7
+  = status "Stored on the keyboard." [Report] [Backups] G-Lite preset=– [New…] […] View=Bindings Screen brightness down=Default Screen brightness up=Default Task View=Default Action Center=Default Show desktop=Default Backlight down=Default Backlight up=Default Previous track=Default [Revert (off)] Play or pause=Default Next track=Default Mute=Play or pause Volume down=Default Volume up=Default Calculator=Default Print Screen=Default Context menu=Default Lock=Default
+pick Calculator Keystroke…
+  = status "Stored on the keyboard." [Report] [Backups] G-Lite preset=– [New…] […] View=Bindings Screen brightness down=Default (off) Screen brightness up=Default (off) Task View=Default (off) Action Center=Default (off) Show desktop=Default (off) Backlight down=Default (off) Backlight up=Default (off) Previous track=Default (off) Play or pause=Default (off) Next track=Default (off) Mute=Play or pause (off) Volume down=Default (off) Volume up=Default (off) [Revert (off)] Print Screen=Default (off) Context menu=Default (off) Lock=Default (off)
+keys Ctrl + Shift + C
+  1C00 fn3  00 C7
+  1C00 fn3  00 C8
+  1C00 fn3  00 E0
+  1C00 fn3  00 E1
+  1C00 fn3  00 6E
+  1C00 fn3  00 E2
+  1C00 fn3  00 E3
+  1C00 fn3  00 E4
+  1C00 fn3  00 E5
+  1C00 fn3  00 E6
+  1C00 fn3  00 E7
+  1C00 fn3  00 E8
+  1C00 fn3  00 E9
+  1C00 fn3  00 0A
+  1C00 fn3  00 BF
+  1C00 fn3  00 EA
+  1C00 fn3  00 6F
+  1C00 fn4  00 0A 00 01 00 06 03
+  1C00 fn3  00 0A
+  = status "Stored on the keyboard." [Report] [Backups] G-Lite preset=– [New…] […] View=Bindings Screen brightness down=Default Screen brightness up=Default Task View=Default Action Center=Default Show desktop=Default Backlight down=Default Backlight up=Default Previous track=Default Play or pause=Default Next track=Default Mute=Play or pause Volume down=Default Volume up=Default Calculator=Ctrl + Shift + C [Revert (off)] Print Screen=Default Context menu=Default Lock=Default
+pick Mute Default
+  1C00 fn3  00 C7
+  1C00 fn3  00 C8
+  1C00 fn3  00 E0
+  1C00 fn3  00 E1
+  1C00 fn3  00 6E
+  1C00 fn3  00 E2
+  1C00 fn3  00 E3
+  1C00 fn3  00 E4
+  1C00 fn3  00 E5
+  1C00 fn3  00 E6
+  1C00 fn3  00 E7
+  1C00 fn3  00 E8
+  1C00 fn3  00 E9
+  1C00 fn3  00 0A
+  1C00 fn3  00 BF
+  1C00 fn3  00 EA
+  1C00 fn3  00 6F
+  1C00 fn5  00 E7
+  1C00 fn3  00 E7
+  = status "Stored on the keyboard." [Report] [Backups] G-Lite preset=– [New…] […] View=Bindings Screen brightness down=Default Screen brightness up=Default Task View=Default Action Center=Default Show desktop=Default Backlight down=Default Backlight up=Default Previous track=Default Play or pause=Default Next track=Default Mute=Default Volume down=Default Volume up=Default Calculator=Ctrl + Shift + C [Revert (off)] Print Screen=Default Context menu=Default Lock=Default
+menu Backups of the keyboard's key assignments > Restore the factory key assignments
+  menu: Restore the factory key assignments | Restore a backup (off) | <when>, 2 keys changed | <when>, 1 key changed | <when>, every key its own, first backup | Open the backups folder
+  1C00 fn3  00 C7
+  1C00 fn3  00 C8
+  1C00 fn3  00 E0
+  1C00 fn3  00 E1
+  1C00 fn3  00 6E
+  1C00 fn3  00 E2
+  1C00 fn3  00 E3
+  1C00 fn3  00 E4
+  1C00 fn3  00 E5
+  1C00 fn3  00 E6
+  1C00 fn3  00 E7
+  1C00 fn3  00 E8
+  1C00 fn3  00 E9
+  1C00 fn3  00 0A
+  1C00 fn3  00 BF
+  1C00 fn3  00 EA
+  1C00 fn3  00 6F
+  1C00 fn5  00 0A
+  1982 fn0
+  1982 fn2
+  1814 fn0
+  1815 fn0
+  1815 fn1
+  1815 fn3
+  1815 fn1  01
+  1815 fn3  01
+  1815 fn1  02
+  40A3 fn0
+  1C00 fn1
+  1C00 fn2
+  1C00 fn3  00 C7
+  1C00 fn2  01
+  1C00 fn3  00 C8
+  1C00 fn2  02
+  1C00 fn3  00 E0
+  1C00 fn2  03
+  1C00 fn3  00 E1
+  1C00 fn2  04
+  1C00 fn3  00 6E
+  1C00 fn2  05
+  1C00 fn3  00 E2
+  1C00 fn2  06
+  1C00 fn3  00 E3
+  1C00 fn2  07
+  1C00 fn3  00 E4
+  1C00 fn2  08
+  1C00 fn3  00 E5
+  1C00 fn2  09
+  1C00 fn3  00 E6
+  1C00 fn2  0A
+  1C00 fn3  00 E7
+  1C00 fn2  0B
+  1C00 fn3  00 E8
+  1C00 fn2  0C
+  1C00 fn3  00 E9
+  1C00 fn2  0D
+  1C00 fn3  00 0A
+  1C00 fn2  0E
+  1C00 fn3  00 BF
+  1C00 fn2  0F
+  1C00 fn3  00 EA
+  1C00 fn2  10
+  1C00 fn3  00 6F
+  4521 fn0
+  4521 fn1
+  4600 fn1
+  4531 fn0
+  4531 fn1
+  4531 fn1  01
+  4531 fn1  02
+  4531 fn2
+  = status "Restored the factory key assignments" [Report] [Backups] G-Lite preset=– [New…] […] View=Bindings Screen brightness down=Default Screen brightness up=Default Task View=Default Action Center=Default Show desktop=Default Backlight down=Default Backlight up=Default Previous track=Default Play or pause=Default Next track=Default Mute=Default Volume down=Default Volume up=Default Calculator=Default [Revert (off)] Print Screen=Default Context menu=Default Lock=Default

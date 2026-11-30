@@ -142,7 +142,7 @@ enum SelfTest {
             var want = read.set
             want.merge(OtherDevice.keepSupported(OtherSettings.fromText("dpi:1625,invert:1,shift:120,thumb:1,bright:30,level:2"), read))
             let refused = try OtherDevice.apply(device, read, want, read.set)
-            check(want.toText() == "dpi:1600,shift:10,invert:1" && refused == [OtherSettings.dpi] && device.wheel == 0x04 && device.shift == 10,
+            check(want.toText() == "dpi:1600,shift:10,invert:1,wheelmode:1" && refused == [OtherSettings.dpi] && device.wheel == 0x04 && device.shift == 10,
                   "other devices: a setting the device lacks or out of range isn't sent, and a refused one doesn't stop the others")
 
             let keyboard = FakeOther()
@@ -198,6 +198,7 @@ enum SelfTest {
             check(released == 3 && divertedDevice.reporting.allSatisfy { $0 == 0 } && divertedDevice.backlight[5] == 5,
                   "0x1B04: the three diverted controls given back (fn 3 with the valid bit, the flag off), none diverted; in manual mode, a"
                   + " backlight change keeps the level stored on the keyboard")
+            try craftAndFirstMxMaster()
         } catch {
             check(false, "fake other device: \(error)")
         }
@@ -230,18 +231,18 @@ enum SelfTest {
               "the G510 gets its screen only with its vendor collection's port, and its backlight is the colour scaled by brightness")
         do {
             let keyboard = FakeG510()
-            check(try G510Lighting.read(keyboard) == 0xFFFFFF, "the G510s's backlight reads as its owner's report says")
-            try G510Lighting.set(keyboard, 0x7F1010)
+            check(try G510Lighting.read(keyboard, .g510) == 0xFFFFFF, "the G510s's backlight reads as its owner's report says")
+            try G510Lighting.set(keyboard, .g510, 0x7F1010)
             check(keyboard.features[0x05]! == [0x05, 0x7F, 0x10, 0x10] && keyboard.writes == 1, "the backlight is set as 05 R G B")
-            let g510Keys = G510Keys.fromText("80020105 800300E9 nonsense")
+            let g510Keys = G510Keys.fromText("80020105 800300E9 nonsense", 18)
             let switched = FakeG510()
             switched.gameMode = true
-            let litBefore = try G510Keys.litBank(switched, 2)
+            let litBefore = try G510Keys.litBank(switched, .g510, 2)
             let switchOn = try G510Keys.gameMode(switched), switchOff = try G510Keys.gameMode(FakeG510())
-            try G510Keys.lightBank(switched, 2)
-            let litAfter = try G510Keys.litBank(switched, 0)
+            try G510Keys.lightBank(switched, .g510, 2)
+            let litAfter = try G510Keys.litBank(switched, .g510, 0)
             check(g510Keys.count == 18 && G510Keys.toText(g510Keys).hasPrefix("80020105 800300E9 80000000 ")
-                  && G510Keys.fromText(G510Keys.toText(g510Keys)) == g510Keys
+                  && G510Keys.fromText(G510Keys.toText(g510Keys), 18) == g510Keys
                   && switchOn && !switchOff && litBefore == 0 && switched.features[0x04]![1] == 0x20 && litAfter == 2
                   && KeyLayout.load("g510.json")!.keyIds().filter { $0 >= 0 }.count == 18 + 104,
                   "the G510's G key bindings read back from their text, unbound keys as Disabled; its Game mode switch is bit 2 of byte 3 of "
@@ -249,6 +250,38 @@ enum SelfTest {
         } catch {
             check(false, "fake G510: \(error)")
         }
+        do {
+            let g19 = FakeG510.foundG19(), keyboard = FakeG510.g19()
+            try G510Keys.lightBank(keyboard, .g19, 2)
+            try G510Lighting.set(keyboard, .g19, 0x3080FF)
+            let litG19 = try G510Keys.litBank(keyboard, .g19, 0), readG19 = try G510Lighting.read(keyboard, .g19)
+            check(g19.isG19 && !g510.isG19 && (DeviceTable.entry(g19)?.fake(g19) as? FakeG510)?.features[0x07] != nil
+                  && G510Model.of(g19).layout == "g19.json"
+                  && G510Model.of(g510).layout == "g510.json"
+                  && keyboard.features[0x05]! == [0x05, 0x20] && litG19 == 2
+                  && keyboard.features[0x07]! == [0x07, 0x30, 0x80, 0xFF] && readG19 == 0x3080FF
+                  && G510Keys.fromText("", G510Model.g19.gKeys).count == 12 && G510Model.g19.names.last == "G12"
+                  && KeyLayout.load("g19.json")!.keyIds().filter { $0 >= 0 }.count == 12 + 104,
+                  "the G19 gets the G510's screen, with its colour in feature 07 and its M keys lit in 05 (M3 as 20); 12 G keys, all lit in "
+                  + "its picture with the 104 others")
+        } catch {
+            check(false, "fake G19: \(error)")
+        }
+        let g19Decoded = G510Model.g19.decode([0x02, 0x01, 0x18, 0x40]), g510Decoded = G510Model.g510.decode([0x03, 0x01, 0x00, 0x22, 0x00])
+        let g19Actions = G510Model.g19.actions, g510Actions = G510Model.g510.actions
+        check(g19Decoded?.keys == 0x801 && g19Decoded?.banks == 1 && g510Decoded?.keys == (1 | 1 << 17) && g510Decoded?.banks == 2
+              && G510Model.g19.decode([0x03, 0x01, 0x00, 0x22]) == nil
+              && BindingInput.acts(Backups.bytes("800300CD")) && BindingInput.acts(Backups.bytes("80020329")) && BindingInput.acts(Bindings.key(0, 0x04))
+              && BindingInput.acts(Backups.bytes("80010010")) && !BindingInput.acts(Backups.bytes("80000000")) && !BindingInput.acts(Backups.bytes("90030000"))
+              && g19Actions[Bindings.find(g19Actions, G510Keys.unbound)].name == "Default"
+              && g19Actions[Bindings.find(g19Actions, G510Keys.disabled)].name == "Disabled"
+              && g510Actions[Bindings.find(g510Actions, G510Keys.unbound)].name == "Disabled"
+              && Bindings.describe(G510Keys.disabled) == "Disabled" && G510Keys.toText(G510Keys.fromText("90000000", 12)).hasPrefix("90000000 ")
+              && G510Model.g19.handles(G510Keys.disabled) && !G510Model.g19.handles(G510Keys.unbound)
+              && !G510Model.g510.handles(G510Keys.disabled) && G510Model.g510.handles(Backups.bytes("800300CD")),
+              "the G keys' reports: the G19's 02 with G1, G12 and M1 down, the G510's 03 with G1, G18 and M2; G-Lite sends media keys, "
+              + "keystrokes and clicks, not Disabled or the mouse's specials; the G19's unbound keys are Default (their F key), its Disabled "
+              + "(90 00) is kept apart and taken by G-Lite to swallow the F key")
         do {
             let headset = FakeHeadset()
             let state = try HeadsetProtocol.read(headset, autoOff: true)
@@ -343,6 +376,14 @@ enum SelfTest {
               "speaker zone lighting round-trips through text, one light sets every zone, unknown effects are dropped")
         do {
             let (g413Zones, g413Monochrome) = try ZoneLighting.zones(FakeSpeaker.g413Silver())
+            let startupKeyboard = FakeSpeaker.g413Silver(), startupFound = FakeSpeaker.found()
+            let startupWas = try StartupEffect.read(startupKeyboard, startupFound)
+            try StartupEffect.set(startupKeyboard, startupFound, StartupEffect.effect, false)
+            let startupNow = try StartupEffect.read(startupKeyboard, startupFound)
+            let speakersStartup = try StartupEffect.read(FakeSpeaker(), startupFound)
+            check(startupWas == [StartupEffect.effect: true] && startupNow == [StartupEffect.effect: false]
+                  && startupKeyboard.startupState == 2 && speakersStartup.isEmpty,
+                  "a G413's startup effect is read with 0x8070 fn 4 and turned off with fn 5 (state 2); the G560 advertises none")
             let speakers = FakeSpeaker()
             let (speakerZones, speakersMonochrome) = try ZoneLighting.zones(speakers)
             check(g413Monochrome && !speakersMonochrome && g413Zones.count == 1 && g413Zones[0][ZoneLighting.place] == 1
@@ -502,12 +543,70 @@ enum SelfTest {
               "the screen's boost keeps the hue and brightens to full, the Fourier transform finds a tone, and hues match .NET's")
     }
 
+    // app/SelfTest.cs's checks of the first MX Master and the Craft.
+    static func craftAndFirstMxMaster() throws {
+        let original = FoundDevice()
+        original.name = "Wireless Mouse MX Master"; original.kind = "mouse"; original.features = [0x1B04, 0x2110, 0x6501]
+        let master = try OtherDevice.read(FakeOther.firstMxMaster(), original)
+        check(master.set.toText() == "shift:10,wheelmode:1,natural:1,button0052:0052,button0053:0053,button0056:0056,button00C3:00C3,button00C4:00C4"
+              && master.actionsOf(0x0053) == [0x0050, 0x0051, 0x0053, 0x0056]
+              && OtherDevice.keepSupported(OtherSettings.fromText("button0053:00C3,button0056:0050,button0050:0051"), master).toText()
+                == "button0056:0050",
+              "the first MX Master: its wheel mode, natural scrolling (0x6501 gesture 45) and the buttons it can remap within their groups")
+        var remaps = OtherSettings.fromText("button0053:0056,button00C3:0052")
+        remaps.restore(OtherSettings.remap + 0x00C3, OtherSettings.fromText("button00C3:00C3"))
+        let restored = remaps.toText()
+        remaps.forget(OtherSettings.remap + 0x0053)
+        check(restored == "button0053:0056,button00C3:00C3" && remaps.toText() == "button00C3:00C3",
+              "a refused remap goes back and is forgotten alone, the other buttons' kept")
+
+        let craft = FoundDevice()
+        craft.name = "Craft Advanced Keyboard"; craft.kind = "keyboard"; craft.features = [0x1814, 0x1982, 0x1C00]
+        let read = try OtherDevice.read(FakeOther.craftKeyboard(), craft)
+        check(read.keys.count == 17 && read.keys[0] == 0x00C7 && read.keysHost == 0
+              && read.levels == 16 && read.levelNow == 9 && read.set[OtherSettings.level] < 0 && read.set[OtherSettings.light] == 1
+              && OtherDevice.keyAction(read, 0x000A, Bindings.key(3, 0x06)) == hex("000A000100060301")
+              && OtherDevice.keyAction(read, 0x00E7, OtherDevice.keyActions[1].bytes) == hex("00E7000700CD0001")
+              && OtherDevice.keyAction(read, 0x00E7, OtherDevice.keyActions[0].bytes) == hex("00E7000000000000")
+              && OtherDevice.keyBinding(hex("000A000100060301")) == hex("80020306")
+              && OtherDevice.keyBinding(hex("00E7000701920001")) == hex("80030192")
+              && OtherDevice.keyBinding(read.assigned[0]) == hex("FF000000")
+              && OtherDevice.keyBinding(hex("000A000200030001")) == hex("80010004")
+              && OtherDevice.keyAction(read, 0x000A, hex("80010004")) == hex("000A000200030001"),
+              "the Craft: its backlight level read but not settable (0x1982 v0), its keys (0x1C00) read for this computer's Easy-Switch index, a binding stored as action, code and modifiers")
+        // Not in app/SelfTest.cs: storing a key writes only when it changes, a key given its own action back goes through fn 5, and the
+        // crown, the layout and a remap are sent as Windows sends them.
+        let keyboard = FakeOther.craftKeyboard()
+        craft.features = [0x1814, 0x1C00, 0x4531, 0x4600]
+        let craftRead = try OtherDevice.read(keyboard, craft)
+        let unchanged = try OtherDevice.storeKey(keyboard, craftRead, 0x00E7, craftRead.assigned[10], craftRead.assigned[10])
+        try OtherDevice.storeKey(keyboard, craftRead, 0x00E7, OtherDevice.keyAction(craftRead, 0x00E7, OtherDevice.keyActions[1].bytes), nil)
+        let stored = keyboard.persistent[10]
+        try OtherDevice.storeKey(keyboard, craftRead, 0x00E7, OtherDevice.keyAction(craftRead, 0x00E7, OtherDevice.keyActions[0].bytes),
+                                 try OtherDevice.readKey(keyboard, craftRead, 0x00E7))
+        var want = craftRead.set
+        want[OtherSettings.crown] = 0
+        want[OtherSettings.platform] = 1
+        _ = try OtherDevice.apply(keyboard, craftRead, want, craftRead.set)
+        let mouse = FakeOther.firstMxMaster()
+        var buttons = master.set
+        buttons.buttons[0x0053] = 0x0056
+        _ = try OtherDevice.apply(mouse, master, buttons, master.set)
+        check(!unchanged && stored == hex("0700CD0001") && keyboard.persistent[10] == hex("0700E20000")
+              && craftRead.set[OtherSettings.crown] == 1 && craftRead.platformNames == ["Windows", "macOS", "iOS"]
+              && keyboard.crownRatchet == 1 && keyboard.crownReporting == 1 && keyboard.platforms[0] == 1
+              && mouse.remaps[3] == 0x0056 && mouse.reporting[3] == 0x01
+              && FoundDevice.modelText(hex("02000000000005B35040660000"), "Unifying") == "Unifying 4066, Bluetooth B350",
+              "the Craft's keys stored only when they change (fn 4, or fn 5 for its own action), its crown's ratchet and its layout for "
+              + "this computer; the MX Master's remap leaves its diversion; the Model line names the receiver")
+    }
+
     // The key layouts: each loads, and its ISO picture is the one Windows built (app/models/iso, read from the repo when the build runs
     // from mac/).
     static func layouts() {
         let files = ["g515-tkl.json", "g915-tkl.json", "g915.json", "g915-x.json", "g915-x-tkl.json", "g815.json", "g512-x-75.json",
-                     "g-full.json", "g-60.json", "g213.json", "g413.json", "g510.json", "g-pro.json", "g410.json", "g810.json",
-                     "g910.json", "mx-mechanical-mini.json", "mx-keys-s.json"]
+                     "g-full.json", "g-60.json", "g213.json", "g413.json", "g510.json", "g-pro.json", "g19.json", "g410.json", "g810.json",
+                     "g910.json", "mx-mechanical-mini.json", "mx-keys-s.json", "craft.json"]
         for file in files {
             guard let layout = KeyLayout.load(file) else { check(false, "the layout \(file) loads"); continue }
             check(layout.rows.count > 3 && layout.keyIds().count == layout.keyNames().count, "the layout \(file) loads")
@@ -710,6 +809,18 @@ enum SelfTest {
               && g915.contains("cluster 0 effect 0=") && g915.contains("Screen    LiveKeyboardPage") && g915Reads,
               "the G915 report reads the profiles its directory lists and its effects, and only reads")
         check(mouse.contains("dpi list=") && mouse.contains("0101=") && mouseReads, "the mouse report reads its DPI and profiles, and only reads")
+        calls = []
+        Hidpp.tap = { calls.append($0) }
+        let slotsDevice = found("G Pro Wireless Gaming Mouse", "mouse", [0x8100])
+        let slotsReport = Report.build(FakeMouse.proWireless(), slotsDevice, "MousePage")
+        let proteusDevice = found("Tunable FPS Gaming Mouse G502", "mouse", [0x1300, 0x8100])
+        let proteusReport = Report.build(FakeMouse.proteusCore(), proteusDevice, "MousePage")
+        let profileReads = onlyReads()
+        Hidpp.tap = nil
+        check(mouse.contains("profiles shown=none, one profile listed") && mouse.contains("\nSoftware  ")
+              && slotsReport.contains("profiles shown=P1 P2 (off) P3 (off) P4 (off) P5 (off), running P1")
+              && proteusReport.contains("profiles shown=P1 P2 P3, running P1") && proteusReport.contains("LED 2=") && profileReads,
+              "the mouse report has the profiles G-Lite shows, the Logitech software running and 0x1300, and only reads")
         let headsetDevice = found("PRO X Wireless Gaming Headset", "headset", [0x8300, 0x1F20])
         headsetDevice.index = 0xFF
         let headset = Report.build(FakeHeadset(), headsetDevice, "HeadsetPage")
@@ -978,13 +1089,108 @@ enum SelfTest {
             let hero = FakeMouse.hero()
             let heroState = try MouseProtocol.read(hero)
             try MouseProtocol.setup(hero, heroState, try MouseProtocol.build(heroState.profile!, MouseSettings(dpi: 800), 2))
-            let formatOne = FakeMouse()
-            formatOne.info = "01010105050B1000FF0A01"
-            let heroSaved = try MouseProtocol.read(hero), formatOneState = try MouseProtocol.read(formatOne)
+            let heroSaved = try MouseProtocol.read(hero)
             check(heroState.fresh && heroState.savable && MouseProtocol.valid(hero.sectors[0x0000]) && heroSaved.sector == 1
-                  && !formatOneState.writable && MouseProtocol.unwritten([UInt8](repeating: 0xFF, count: 255))
+                  && MouseProtocol.unwritten([UInt8](repeating: 0xFF, count: 255))
                   && !MouseProtocol.unwritten(restoredState.profile!),
-                  "profile format 2 (G502 HERO) saves like format 3, a directory of zeros counts as none, format 1 stays read-only")
+                  "profile format 2 (G502 HERO) saves like format 3, a directory of zeros counts as none")
+
+            let proteus = FakeMouse.proteusCore()
+            let proteusState = try MouseProtocol.read(proteus)
+            let proteusBefore = proteus.sectors[0x0001]!
+            try MouseProtocol.store(proteus, proteusState, try MouseProtocol.build(proteusState.profile!, MouseSettings(dpi: 2800, rate: 500, stage: 1), 0))
+            let proteusSaved = proteus.sectors[0x0001]!
+            let proteusAfter = try MouseProtocol.read(proteus)
+            let proteusFactory = try MouseProtocol.factory(proteus.sectors[0x0101]!, proteusSaved, proteusState)
+            check(proteusState.savable && proteusState.sectorSize == 256 && proteusState.stages == [1200, 2400, 3200, 6400]
+                  && proteusSaved.count == 256 && MouseProtocol.valid(proteusSaved) && proteusAfter.stages[1] == 2800
+                  && proteusSaved[0] == 2 && (0..<254).allSatisfy { proteusSaved[$0] == proteusBefore[$0] || [0, 5, 6].contains($0) }
+                  && MouseProtocol.valid(proteusFactory),
+                  "profile format 1 (the original G502) saves like format 3 in its 256-byte sectors, only the stage and rate change")
+            // Mac only: the logo's 0x1300 (Off, Static, Breathe), held across changes and given back, and P1 to P3 with their factory
+            // copies, as tried on Windows (app/tests/g502core.txt).
+            let proteusMouse = HidppMouse()
+            let proteusRead = try proteusMouse.read(proteus)
+            try proteusMouse.setLight(proteus, proteusRead, MouseLight(effect: 0x0A, period: 4000, bright: 50))
+            let breathing = proteus.logoState, heldWhileSet = proteus.ledControl
+            try proteusMouse.releaseLight(proteus)
+            check(proteusRead.ledLogo == 2 && proteusRead.effects.map { $0.id } == [0x00, 0x01, 0x0A] && proteusRead.profiles == [1, 2, 3]
+                  && proteusRead.offProfiles.isEmpty && breathing == hex("020080007F0FA0")
+                  && heldWhileSet == 1 && proteus.ledControl == 0 && MouseProtocol.factorySector(proteusRead) == 0x0101,
+                  "the original G502's logo breathes through 0x1300 while G-Lite holds it, and its three profiles are listed")
+
+            let eachLed = MouseLight(effect: MouseProtocol.eachLed, color: 0xFF2020, bright: 50, leds: [0xFF2020, 0x3080FF, 0x30D050])
+            let eachPreset = MouseSettings(dpi: 1600, rate: 1000, light: eachLed).toText()
+            check(MouseLight.fromText(eachLed.toText()) == eachLed && MouseLight.fromText("240,FF2020,5000,50,FF2020 3080FF 000000") != eachLed
+                  && MouseSettings.fromText(eachPreset)?.light == eachLed && MouseSettings.fromText(eachPreset)?.buttons == nil
+                  && MouseLight.fromText("1,FF2020,5000,50")?.leds == nil && MouseLight().toText() == "1,FFFFFF,5000,100"
+                  && MouseProtocol.rgbIndex(0x03, [0x00, 0x01, 0x15]) == 2 && MouseProtocol.rgbIndex(MouseProtocol.eachLed, [0x00, 0x01]) == 1,
+                  "a mouse light with a colour per LED reads back from its text and from a preset without buttons; older text has none; "
+                  + "Cycle falls back to 0x8071's smooth cycle and Each LED runs on Static")
+            let startupMouse = FakeMouse()
+            startupMouse.rgb = true
+            func mouseFound(_ name: String, _ features: [Int]) -> FoundDevice {
+                let device = FoundDevice(); device.name = name; device.kind = "mouse"; device.features = features; return device
+            }
+            let startupFound = mouseFound("G203 LIGHTSYNC Gaming Mouse", [0x2201, 0x8071, 0x8100])
+            let startupColors = startupMouse.startupColors
+            let startupWas = try StartupEffect.read(startupMouse, startupFound)
+            try StartupEffect.set(startupMouse, startupFound, StartupEffect.effect, false)
+            try StartupEffect.set(startupMouse, startupFound, StartupEffect.demo, false)
+            let startupNow = try StartupEffect.read(startupMouse, startupFound)
+            let startupNone = try StartupEffect.read(FakeMouse(), mouseFound("G Pro", [0x2201, 0x8070]))
+            let ledMouse = FakeMouse.g203(), ledFound = mouseFound("G203 Prodigy Gaming Mouse", [0x2201, 0x8070, 0x8100])
+            try StartupEffect.set(ledMouse, ledFound, StartupEffect.demo, false)
+            let startupLed = try StartupEffect.read(ledMouse, ledFound)
+            check(startupWas.count == 2 && startupWas[StartupEffect.effect] == true && startupWas[StartupEffect.demo] == true
+                  && startupNow[StartupEffect.effect] == false && startupNow[StartupEffect.demo] == false
+                  && startupMouse.startupState == 2 && startupMouse.demoState == 2 && startupMouse.startupColors == startupColors
+                  && startupNone.isEmpty && startupLed == [StartupEffect.effect: true, StartupEffect.demo: false] && ledMouse.demoState == 2
+                  && Report.isRead(0x8071, 3, [0x00, 0x00, 0x01]) && !Report.isRead(0x8071, 3, [0x01, 0x00, 0x01, 0x02])
+                  && Report.isRead(0x8070, 4, [0x00, 0x01]) && !Report.isRead(0x8070, 5, [0x00, 0x01, 0x02]),
+                  "the startup effect and demo at startup: 0x8071 fn 3 sets 2 (off) and sends the colours back as read, 0x8070 fn 5 on "
+                  + "the first G203; a device that advertises neither has none; the report reads it (0x8070 fn 4, 0x8071 fn 3 with 00) and never sets it")
+            // Mac only: the G203 LIGHTSYNC's lights (app/tests/lightsync.txt): its 0x8071 cluster's effects and Each LED, software control,
+            // Static at half brightness on the cluster, then each LED's colour scaled the same and one frame.
+            let lightsync = FakeMouse.g203Lightsync()
+            let lightsyncState = try MouseProtocol.read(lightsync)
+            try MouseProtocol.setLight(lightsync, lightsyncState, eachLed)
+            check(lightsyncState.clusters == [[0x00, 0x01, 0x03, 0x04, 0x0A]] && lightsyncState.leds == [1, 2, 3] && lightsyncState.ledLogo < 0
+                  && lightsyncState.effects.map { $0.id } == [0x00, 0x01, 0x0A, 0x03, MouseProtocol.eachLed]
+                  && lightsync.control == 0x03 && lightsync.cluster == hex("00017F10100200000000000001")
+                  && lightsync.ledColors == [1: 0x7F1010, 2: 0x18407F, 3: 0x186828] && lightsync.frames == 1,
+                  "a 0x8071 mouse takes software control, Static on its cluster and a colour per 0x8081 LED, all at its brightness")
+
+            let slots = MouseProtocol.directoryProfiles(hex("000101FF000200FF000300FFFFFFFFFF"), 5)
+            let gamingSoftwareSlots = MouseProtocol.directoryProfiles(hex("0001010000020100FFFF0000"), 3)
+            check(slots.all == [1, 2, 3] && slots.off == [2, 3] && gamingSoftwareSlots.all == [1, 2] && gamingSoftwareSlots.off.isEmpty
+                  && MouseProtocol.directoryProfiles(hex("000101FF000202FF"), 5).all.isEmpty
+                  && MouseProtocol.directoryProfiles(hex("000101FF000102FF"), 5).all.isEmpty
+                  && MouseProtocol.directoryProfiles(hex("000101FF000100FF"), 5).all.isEmpty,
+                  "the profile directory lists every profile, those turned off too (G HUB), and an odd entry makes it no list")
+
+            let dex = FakeMouse.dex()
+            dex.sectors[0x0000] = hex("000101FF000201FF") + [UInt8](repeating: 0xFF, count: 247)
+            let dexListed = try MouseProtocol.read(dex).profiles
+            dex.sectors[0x0000] = hex("000100FF000200FF") + [UInt8](repeating: 0xFF, count: 247)
+            let dexUnlisted = try MouseProtocol.read(dex).profiles
+            check(dexListed == [1, 2] && dexUnlisted.isEmpty,
+                  "a format 7 mouse (the DEX) lists its profiles, but none when the one running reads as off, the byte meaning something else")
+
+            // Mac only: picking P3 on a G Pro Wireless as G HUB left it turns it on in the directory (its enabled byte and the CRC
+            // only), then runs it (app/tests/gproslots.txt).
+            let slotsMouse = FakeMouse.proWireless()
+            let slotsState = try MouseProtocol.read(slotsMouse)
+            var directoryWanted = slotsMouse.sectors[0x0000]!
+            directoryWanted[10] = 1
+            MouseProtocol.writeChecksum(&directoryWanted)
+            try MouseProtocol.runProfile(slotsMouse, slotsState, 3)
+            let hostMouse = FakeMouse.proWireless()
+            hostMouse.mode = 2
+            let slotsAfter = try MouseProtocol.read(slotsMouse), hostState = try MouseProtocol.read(hostMouse)
+            check(slotsState.profiles == [1, 2, 3, 4, 5] && slotsState.offProfiles == [2, 3, 4, 5]
+                  && slotsMouse.sectors[0x0000]! == directoryWanted && slotsAfter.sector == 3 && hostState.host,
+                  "a profile turned off is turned on when picked, only its byte and the CRC changing, then runs; host mode reads as such")
 
             let superlight = FakeMouse.superlight()
             let superlightMouse = HidppMouse()

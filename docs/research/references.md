@@ -54,6 +54,7 @@ The [USB ID registry cross-check](usb-id-registry.md) adds 79 pinned identifier/
 | [ecraven/g13](https://github.com/ecraven/g13) | Deep/readme; public-domain files plus per-file MIT-style notices | Focused G13 input, joystick, color and LCD |
 | [g15tools](https://sourceforge.net/projects/g15tools/) | Project/archive inspected; GPL-2.0 | libg15/g15render/daemon history, mailing lists and old patches |
 | [G19Linux](https://sourceforge.net/projects/g19linux/) | Project inspected; GPL-2.0, inactive | libg19/libg19draw/g19d and older G19 protocol |
+| [G19Control](https://github.com/Deluxxfreak/G19Control) | Deep; GPL-3.0, facts only | G19 on Windows, measured on a real one: backlight 07, M key lights 05, G keys in input report 02, onboard memory 04/06, LCD over libusbK or LGPBTDD. See [G19.md](../G19.md) |
 | [henninglive/logitech-led](https://github.com/henninglive/logitech-led/blob/master/DEVICES.md) | Capability-document lead; not a raw driver | Old SDK lighting limitations by product; recheck primary SDK/manual before asserting hardware behavior |
 | [RGB.NET](https://github.com/DarthAffe/RGB.NET) | PR/release lead; file terms not checked here | New model names/layouts, G515 RAPID PR #447; identify SDK dependency before calling it direct hardware support |
 

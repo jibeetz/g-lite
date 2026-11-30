@@ -15,6 +15,12 @@ protocol MouseDriver: AnyObject {
     func restore(_ hidpp: Hidpp, _ state: MouseProtocol.State, _ now: [UInt8], _ data: [UInt8]?) throws
     func describe(_ profile: [UInt8]) -> String
     func defaultStage(_ profile: [UInt8]) -> Int
+    // Gives back a light control setLight kept (the original G502's 0x1300); nothing on the others.
+    func releaseLight(_ hidpp: Hidpp) throws
+}
+
+extension MouseDriver {
+    func releaseLight(_ hidpp: Hidpp) throws {}
 }
 
 // The mice that share the G9x's profile page and registers (app/G9x.cs). From cvuchener's hidpp (GPL-3.0, facts only): the G500 has
