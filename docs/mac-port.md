@@ -10,8 +10,7 @@ The code is in `mac/`; how it's organised, file by file, is in the Mac section o
   Windows, so a `settings.txt` or a preset written by one reads on the other.
 - `mac/build.sh` builds a universal `G-Lite.app` (arm64 and x86_64, macOS 12 and up), runs `GLite --selftest` first and stops if it
   fails, signs the app, then quits the running copy and installs it in `/Applications` (or `~/Applications`).
-- Every device family Windows supports has its screen, with Windows' features up to its MX keyboards (after 0.1.0-beta), in its rows
-  layout.
+- Every device family Windows supports has its screen, with Windows' features up to 0.1.3-beta, in its rows layout.
 - Almost everything is tested only on fake devices (`--demo`, the self-test). See [Tested on real devices](#tested-on-real-devices).
 
 ## Building and running
@@ -132,7 +131,8 @@ Everything else has only run against the fake devices (`mac/Sources/Fake.swift`)
   collections. If that's wrong, nothing behind a receiver is found.
 - **MX keyboards' new rows**: on the Mini, F1–F12, the disabled keys and battery saving not sent yet; on the MX Keys S, its picture,
   F1–F12 and the disabled keys (written for it on Windows; the Mac has only read its backlight so far).
-- **Every G device**: G515, G915 family, G512 X 75, zones keyboards, G560, mice, headsets, Litra, G510, G600, G300.
+- **Every G device**: G515, G915 family, G512 X 75, zones keyboards, G560, mice, headsets, Litra, G510, G19, G600, G300.
+- **The Craft and the first MX Master**: ported from their Windows reports, never read from the Mac.
 - **Writes to onboard memory** (G515, G915 family, mice, G9x pages, G300): the same bytes as Windows, compared in the self-test, but
   never sent to a real device from the Mac. A backup is always made first.
 - **Interactions only simulated or not clicked**: the drag rectangle (simulated with synthetic events), Try effect, Test sidetone,
@@ -140,7 +140,10 @@ Everything else has only run against the fake devices (`mac/Sources/Fake.swift`)
   equalizer's sliders and Flat, the G510's M1 to M3 and its Bindings and Game views, the G560 picture's click (only drawn, in
   `--snapshot`); from the MX keyboards' sync, the backlight's Effect and Battery saving, F1–F12 as media keys, the disabled keys,
   the backlight picture's effects (only the static ones seen in `--snapshot`), and Logi Options+'s diverted keys given back (its
-  detection on a Mac, by the app and process name, not tried with Logi Options+ installed).
+  detection on a Mac, by the app and process name, not tried with Logi Options+ installed); from the 0.1.3-beta sync, the profile
+  picker P1, P2…, a host mode left with G HUB quit (and G HUB's detection by process), the startup rows, the Each LED colours, the
+  Craft's Bindings and Backups, the MX Master's remaps, and the G keys' bindings posted with CGEvent and the G19's F key guard (only
+  their decoding is in the self-test; nothing was posted).
 - **The device report on a real device**: only on the fakes so far. Its first real use is the next step for adding devices.
 
 ## What's left
